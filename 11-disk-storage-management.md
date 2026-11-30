@@ -1,523 +1,308 @@
-# Disk and Storage Management in Linux: From Raw Hardware to Production Volumes
+# Disk and Storage Management
 
-Learn how Linux turns raw physical and cloud disks into organized, mountable, and resizable storage for servers and production workloads.
-
-## What is it?
-
-**Disk and storage management** is the process of preparing, organizing, attaching, monitoring, and resizing storage drives so the Linux operating system and applications can safely read and write files.
-
-### Real-World Analogy
-
-Think of adding a new hard drive to a Linux server like buying an **empty plot of land** to store goods:
-
-1. **Raw Disk (Block Device):** The empty plot of land itself—unusable until organized.
-2. **Partitions:** Building fences to divide the land into separate lots (one lot for the house, one for the warehouse).
-3. **File System (`ext4`, `xfs`):** Constructing shelving, aisles, and an address catalog inside a lot so items can be stored and found quickly.
-4. **Mount Point:** Putting a street address sign (like `/data` or `/var/log`) on the front gate so anyone on the system knows how to walk in and use it.
-5. **LVM (Logical Volume Manager):** Modular movable walls instead of permanent brick fences—you can expand the warehouse by pulling space from spare land without tearing down the building.
-6. **Swap:** A temporary overflow parking lot next door used when your main garage (RAM) gets completely full.
-
-### Key Technical Terms
-
-- **Block Device:** A physical disk, SSD, or virtual cloud disk (such as an AWS EBS volume) that transfers data in fixed-size chunks called blocks. In Linux, block devices appear as files under `/dev/` (for example, `/dev/sda`, `/dev/nvme0n1`).
-- **Partition:** A logical division of a block device (for example, `/dev/sda1` or `/dev/nvme0n1p1`). A single disk can hold multiple partitions for isolation.
-- **File System:** The formatting structure (`ext4`, `xfs`) written onto a partition or volume that manages file names, directories, timestamps, permissions, and free blocks.
-- **Mount Point:** An existing directory in the Linux directory tree (such as `/mnt/data`) where a file system is attached.
-- **LVM (Logical Volume Manager):** A storage abstraction layer between disks and file systems that pools disks together and makes resizing volumes flexible.
-- **Swap:** Dedicated disk space (either a partition or a file) that the kernel uses as overflow virtual memory when physical RAM is under pressure.
+> Learn how Linux sees disks, formats filesystems, mounts storage, and attaches persistent AWS EBS volumes to EC2 instances.
 
 ---
 
-## Why is it needed?
+## 1. Introduction
 
-You cannot simply plug a raw hard drive into a Linux server and immediately save files to it. Storage management solves critical operational problems:
+- Every physical or virtual disk attached to a Linux server starts as raw, unformatted space called a **block device** (stored under `/dev/`, like `/dev/nvme1n1` or `/dev/xvdf`).
+- Before storing files, a disk is usually divided into **partitions** (optional on cloud volumes), formatted with a **filesystem** (`ext4` or `xfs`), and **mounted** to a folder (mount point) in the Linux directory tree.
+- Unlike Windows (`C:\`, `D:\`), Linux has a single root directory (`/`), and extra disks appear as regular folders (e.g., `/mnt/data` or `/var/lib/docker`).
+- On AWS EC2, virtual hard drives are called **EBS (Elastic Block Store)** volumes and survive instance stops/reboots.
 
-- **Usability:** Raw disks have no concept of folders or filenames until partitioned and formatted with a file system.
-- **Fault Isolation:** If `/var/log` fills up because a misbehaving app writes gigabytes of logs, keeping it on a separate partition or volume prevents the root (`/`) file system from filling up and crashing the entire OS.
-- **Scalability Without Downtime:** Production databases and application servers routinely outgrow their initial disk sizes. Tools like LVM and online file system resizing let you expand storage while the server stays online.
-- **Cloud Persistence:** In AWS EC2 and other cloud platforms, DevOps engineers regularly attach, detach, snapshot, and resize network-backed volumes (like EBS) and ensure they mount cleanly across reboots.
+**Real-World Analogy:** Think of a raw disk as an empty plot of land, partitioning as drawing property boundaries, formatting (`mkfs`) as pouring a concrete foundation, and mounting as putting a street address sign (`/data`) on it so people can use it.
 
 ---
 
-## How does it work?
+## 2. Why Is It Needed?
 
-Linux treats storage as a layered stack. Data flows from your application down through directories, file systems, optional logical volumes, partitions, and finally to the physical or virtual block device.
+- **Prevent full-disk outages:** A full root disk (`/`) crashes databases, stops Docker containers, and breaks SSH/logging — monitoring with `df` and `du` catches it early.
+- **Persist data across EC2 lifecycles:** Separating application data onto a dedicated EBS volume lets you detach, snapshot, or move data to a new EC2 instance without losing anything.
+- **Scale storage independently:** Instead of recreating an EC2 instance when storage fills up, you can attach an extra EBS volume or expand an existing one with zero downtime.
+- **Isolate I/O and permissions:** Keeping logs, Docker images, or database files on separate mounted volumes prevents noisy logs from filling up the OS root filesystem.
 
-### Step-by-Step Storage Lifecycle
+---
 
-1. **Detection:** When you attach a disk (or an AWS EBS volume), the Linux kernel detects it and creates a device node in `/dev/` (e.g., `/dev/sdb` or `/dev/nvme1n1`).
-2. **Partitioning (or LVM Initialization):** You create a partition table (GPT or MBR) and define partitions (e.g., `/dev/sdb1`), or hand the disk directly to LVM as a Physical Volume.
-3. **LVM Pooling (Optional):** Physical Volumes (PVs) are combined into a Volume Group (VG), from which flexible Logical Volumes (LVs) are carved out.
-4. **Formatting:** You write a file system (`ext4` or `xfs`) onto the partition or Logical Volume using `mkfs`.
-5. **Mounting:** You attach that file system to an empty directory (`mount /dev/sdb1 /data`) so applications can read and write to `/data`.
-6. **Persistence:** You add an entry using the volume's `UUID` into `/etc/fstab` so Linux automatically mounts it on every reboot.
+## 3. How It Works
 
-```mermaid
-flowchart TD
-    A["Raw Block Device (/dev/sdb or /dev/nvme1n1)"] --> B{"Partitioning or LVM?"}
-    B -->|"Standard Partition"| C["Partition (/dev/sdb1)"]
-    B -->|"LVM Setup"| D["Physical Volume (PV) -> Volume Group (VG) -> Logical Volume (LV)"]
-    C --> E["Format with File System (mkfs.ext4 / mkfs.xfs)"]
-    D --> E
-    E --> F["Mount to Directory (mount -> /data)"]
-    F --> G["Persist Across Reboots (/etc/fstab via UUID)"]
+1. **Block Device Detection:** The Linux kernel detects an attached disk (such as a new AWS EBS volume) and exposes it under `/dev/` (e.g., `/dev/nvme1n1` on modern EC2 Nitro instances or `/dev/xvdf` on older Xen instances).
+2. **Partitioning (Optional for EBS):** Tools like `fdisk` split a disk into partitions (e.g., `/dev/nvme1n1p1`), or you can format the whole raw disk directly.
+3. **Filesystem Creation (`mkfs`):** Formats the partition or disk with a filesystem structure (`ext4` or `xfs`) and assigns it a unique **UUID**.
+4. **Mounting (`mount`):** Attaches the formatted filesystem to an empty directory (mount point) so Linux can read/write files on it.
+5. **Persistence (`/etc/fstab`):** Manual mounts disappear after a reboot; adding the UUID entry to `/etc/fstab` tells Linux to auto-mount the disk on boot.
+
+```
+[AWS EBS Volume] ──(Attach in AWS)──> [/dev/nvme1n1] ──(mkfs.ext4 / mkfs.xfs)──> [Formatted Filesystem + UUID]
+                                                                                          │
+                                                                             (mount & /etc/fstab)
+                                                                                          ▼
+                                                                               [/mnt/app-data directory]
 ```
 
 ---
 
-## Important Concepts
+## 4. Important Commands
 
-### 1. Block Device Naming Conventions
+| Command | What it does | Needs sudo? |
+|---------|-------------|-------------|
+| `lsblk` | Lists all block devices, sizes, and mount points | No |
+| `blkid` | Shows filesystem type and UUID of disks/partitions | Yes |
+| `df -h` | Shows free/used disk space on mounted filesystems | No |
+| `du -sh` | Shows disk space used by specific files or folders | No (unless restricted paths) |
+| `fdisk` | Creates or inspects disk partitions (MBR/GPT) | Yes |
+| `mkfs` | Formats a disk or partition with a filesystem | Yes |
+| `mount` / `umount` | Attaches or detaches a filesystem to/from a directory | Yes |
+| `mount -a` | Tests and mounts all entries listed in `/etc/fstab` | Yes |
 
-| Device Type | Naming Pattern | Partition Example | Where You See It |
-| :--- | :--- | :--- | :--- |
-| SATA / SCSI / Classic Virtual | `/dev/sda`, `/dev/sdb` | `/dev/sda1`, `/dev/sdb1` | Bare-metal servers, VMware, VirtualBox |
-| VirtIO Disks | `/dev/vda`, `/dev/vdb` | `/dev/vda1` | KVM, OpenStack, QEMU |
-| Xen Virtual Disks | `/dev/xvda`, `/dev/xvdf` | `/dev/xvda1` | Older AWS EC2 instances |
-| NVMe / Modern Cloud | `/dev/nvme0n1`, `/dev/nvme1n1` | `/dev/nvme0n1p1` | Modern AWS EC2 (Nitro-based instances) |
-
-> **Note:** On modern AWS EC2 instances, even if you attach an EBS volume as `/dev/sdf` in the AWS console, Linux inside the VM exposes it as `/dev/nvme1n1` (or `/dev/nvme2n1`). Always verify with `lsblk` before running commands.
-
-### 2. Partition Tables: MBR vs. GPT
-
-| Feature | MBR (Master Boot Record) | GPT (GUID Partition Table) |
-| :--- | :--- | :--- |
-| **Maximum Disk Size** | 2 TB | > 2 TB (up to 9.4 ZB) |
-| **Max Primary Partitions** | 4 (requires extended/logical workaround) | 128 primary partitions by default |
-| **Boot Firmware** | Legacy BIOS | Modern UEFI (and BIOS via protective MBR) |
-| **Recommendation** | Legacy systems only | **Standard for all modern servers & cloud disks** |
-
-### 3. File Systems: `ext4` vs. `xfs`
-
-| Feature | `ext4` | `xfs` |
-| :--- | :--- | :--- |
-| **Default Distro** | Ubuntu / Debian | RHEL / Rocky Linux / AlmaLinux / Amazon Linux |
-| **Online Grow (Expand)** | Yes (`resize2fs`) | Yes (`xfs_growfs`) |
-| **Shrink Support** | Yes (offline only, after `umount`) | **No** (XFS cannot be shrunk) |
-| **Strengths** | General-purpose, reliable, flexible | High performance with large files, parallel I/O, huge volumes |
-
-### 4. Mount Points and `/etc/fstab`
-
-In Linux, every storage volume joins one unified directory tree starting at `/`. If you mount a new disk at `/data`, anything written inside `/data` is stored on that new disk rather than the root disk.
-
-Temporary mounts disappear after a reboot unless recorded in `/etc/fstab`. Each line in `/etc/fstab` has **6 fields**:
-
-```text
-UUID=8f3c1e2a-9b4d-4c11-a123-456789abcdef   /data   xfs   defaults,nofail   0   2
-```
-
-1. **Device (`UUID=...`):** Unique filesystem ID (never use `/dev/sdb1`, which can change on reboot).
-2. **Mount Point:** Target directory (`/data`).
-3. **File System Type:** `ext4`, `xfs`, `swap`, etc.
-4. **Mount Options:** `defaults` (rw, suid, dev, exec, auto, nouser, async) + `nofail` (prevents boot failure if an external disk is detached).
-5. **Dump:** Legacy backup flag (almost always `0`).
-6. **Fsck Pass:** Boot-time check order (`1` for root `/`, `2` for other disks, `0` to skip—XFS typically uses `0`).
-
-### 5. LVM Basics (PV → VG → LV)
-
-Standard partitions are rigid because they are tied to contiguous blocks on a single disk. **LVM** solves this with three building blocks:
-
-- **Physical Volume (PV):** A raw disk or partition initialized for LVM (`pvcreate /dev/sdb`).
-- **Volume Group (VG):** A storage pool created from one or more PVs (`vgcreate vg_data /dev/sdb /dev/sdc`).
-- **Logical Volume (LV):** A virtual partition carved out of a VG (`lvcreate -L 20G -n lv_app vg_data`), appearing at `/dev/vg_data/lv_app`.
-
-### 6. Swap Space
-
-When physical RAM runs out, the kernel moves inactive memory pages to **swap** to prevent the **OOM (Out-of-Memory) Killer** from abruptly terminating critical processes.
-
-- **Swap File:** Flexible and easy to resize without repartitioning (modern default on Ubuntu).
-- **Swap Partition:** Dedicated partition formatted as swap (common in traditional RHEL/Rocky installs).
-- **DevOps Note:** Swap is helpful on small servers, but **Kubernetes worker nodes** traditionally require swap disabled (`swapoff -a`) for predictable pod memory scheduling.
-
----
-
-## Practical Linux Commands
-
-> **Distro Compatibility Note:** Most inspection commands work identically on **Ubuntu/Debian** and **RHEL/Rocky Linux**. Differences mainly appear in default file systems (`ext4` vs `xfs`) and package installation (`apt` vs `dnf`).
-
-### 1. Inspect Block Devices with `lsblk`
-
-- **Permissions:** Normal user (some metadata like `UUID` may require `sudo` or reading udev cache).
-- **Key Options:** `-f` (show file system type, label, UUID, mount point), `-p` (full `/dev/` paths).
+### Inspecting Disks & Space (`lsblk`, `df`, `du`)
 
 ```bash
+# List all attached disks, partitions, filesystems, and UUIDs
 lsblk -f
 ```
-
-**Expected Output:**
-
+Expected output (realistic format on EC2 Nitro):
 ```text
-NAME        FSTYPE      LABEL UUID                                 FSAVAIL FSUSE% MOUNTPOINTS
+NAME          FSTYPE FSVER LABEL UUID                                 FSAVAIL FSUSE% MOUNTPOINTS
 nvme0n1
-├─nvme0n1p1 ext4        root  5d12a8b0-3f4c-4a91-9e12-112233445566   18.4G    36% /
-└─nvme0n1p15 vfat       UEFI  A1B2-C3D4                             98.2M     6% /boot/efi
+├─nvme0n1p1   xfs          /     1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d    5.8G    27% /
+└─nvme0n1p128 vfat         FAT16 7A8B-9C0D                              9.1M     9% /boot/efi
 nvme1n1
 ```
 
-**What it means:** `nvme0n1` is the OS disk with root (`/`) formatted as `ext4`. `nvme1n1` is an unpartitioned, unformatted second disk ready to be configured.
-
----
-
-### 2. Create Partitions with `fdisk`
-
-- **Permissions:** `sudo` / `root` required.
-- **Key Options:** `-l` (list partition tables). Interactive commands inside `fdisk`: `g` (new GPT table), `n` (new partition), `p` (print layout), `t` (change partition type, e.g., Linux LVM), `w` (write changes and exit), `q` (quit without saving).
-
 ```bash
-sudo fdisk -l /dev/nvme1n1
-```
-
-**Expected Output:**
-
-```text
-Disk /dev/nvme1n1: 50 GiB, 53687091200 bytes, 104857600 sectors
-Disk model: Amazon Elastic Block Store
-Units: sectors of 1 * 512 = 512 bytes
-Sector size (logical/physical): 512 bytes / 512 bytes
-I/O size (minimum/optimal): 4096 bytes / 4096 bytes
-```
-
-To create a single GPT partition interactively:
-
-```bash
-sudo fdisk /dev/nvme1n1
-# Inside fdisk prompt:
-# Command (m for help): g      <-- Create GPT partition table
-# Command (m for help): n      <-- Create new partition (accept defaults for 1 full-disk partition)
-# Command (m for help): w      <-- Write table to disk and exit
-```
-
-> **Note:** For automated scripts or disks over 2 TB in non-interactive pipelines, engineers often use `parted -s /dev/nvme1n1 mklabel gpt mkpart primary 0% 100%`.
-
----
-
-### 3. Format Partitions with `mkfs` (`ext4` / `xfs`)
-
-- **Permissions:** `sudo` / `root` required.
-- **Warning:** `mkfs` erases existing data on the target device. Always double-check the device name.
-- **Distro Difference:**
-  - **Ubuntu/Debian:** `mkfs.ext4` is pre-installed; `mkfs.xfs` requires `sudo apt install xfsprogs`.
-  - **RHEL/Rocky Linux:** Both `mkfs.xfs` (default) and `mkfs.ext4` are included in standard installs.
-
-```bash
-# Format as ext4 (common on Ubuntu/Debian)
-sudo mkfs.ext4 /dev/nvme1n1p1
-
-# OR format as xfs (default on RHEL/Rocky Linux)
-sudo mkfs.xfs /dev/nvme1n1p1
-```
-
-**Expected Output (`mkfs.xfs`):**
-
-```text
-meta-data=/dev/nvme1n1p1         isize=512    agcount=4, agsize=3276736 blks
-         =                       sectsz=512   attr=2, projid32bit=1
-         =                       crc=1        finobt=1, sparse=1, rmapbt=0
-         =                       reflink=1    bigtime=1 inobtcount=1
-data     =                       bsize=4096   blocks=13106944, imaxpct=25
-         =                       sunit=0      swidth=0 blks
-naming   =version 2              bsize=4096   ascii-ci=0, ftype=1
-log      =internal log           bsize=4096   blocks=16384, version=2
-         =                       sectsz=512   sunit=0 blks, lazy-count=1
-realtime =none                   extsz=4096   blocks=0, rtextents=0
-```
-
-**What it means:** The partition now has a valid XFS file system with 4 KB block size (`bsize=4096`) and metadata journaling (`internal log`).
-
----
-
-### 4. Mount, Unmount, and Persist Storage (`mount`, `umount`, `blkid`, `/etc/fstab`)
-
-- **Permissions:** `sudo` / `root` required for `mount`, `umount`, and editing `/etc/fstab`. `findmnt` and `blkid` (cached) can often run as a normal user, though `sudo blkid` gives fresh device probing.
-
-```bash
-sudo mkdir -p /data
-sudo mount /dev/nvme1n1p1 /data
-sudo blkid /dev/nvme1n1p1
-```
-
-**Expected Output (`blkid`):**
-
-```text
-/dev/nvme1n1p1: UUID="9c4e21a0-771b-4d8e-91c2-aa11bb22cc33" BLOCK_SIZE="512" TYPE="xfs" PARTUUID="11223344-5566-7788-99aa-bbccddeeff00"
-```
-
-Add the entry to `/etc/fstab` and test it **before rebooting**:
-
-```bash
-# Add to /etc/fstab:
-# UUID=9c4e21a0-771b-4d8e-91c2-aa11bb22cc33  /data  xfs  defaults,nofail  0  0
-
-sudo findmnt --verify
-sudo mount -a
-```
-
-To safely detach a mounted filesystem:
-
-```bash
-sudo umount /data
-```
-
-**What it means:** `findmnt --verify` checks `/etc/fstab` syntax, and `mount -a` mounts every unmounted entry in `/etc/fstab`. If `mount -a` succeeds silently, the server will mount `/data` cleanly on reboot.
-
----
-
-### 5. Check File System Free Space with `df`
-
-- **Permissions:** Normal user.
-- **Key Options:** `-h` (human-readable GB/MB), `-T` (show file system type), `-i` (show inode usage instead of byte usage).
-
-```bash
+# Check available disk space in human-readable units
 df -hT
 ```
-
-**Expected Output:**
-
+Expected output:
 ```text
-Filesystem     Type      Size  Used Avail Use% Mounted on
-/dev/nvme0n1p1 ext4       29G   11G   18G  38% /
-tmpfs          tmpfs     1.9G     0  1.9G   0% /dev/shm
-/dev/nvme1n1p1 xfs        50G  390M   50G   1% /data
+Filesystem      Type      Size  Used Avail Use% Mounted on
+/dev/nvme0n1p1  xfs       8.0G  2.2G  5.8G  28% /
+tmpfs           tmpfs     480M     0  480M   0% /dev/shm
 ```
-
-Check **inode exhaustion** (running out of file entries even when gigabytes are free):
 
 ```bash
-df -i /
+# Find which subdirectories inside /var/log are taking the most space
+sudo du -sh /var/log/* | sort -hr | head -n 5
 ```
-
-**Expected Output:**
-
+Expected output:
 ```text
-Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/nvme0n1p1  1966080 142310  1823770    8% /
+120M    /var/log/journal
+14M     /var/log/audit
+4.2M    /var/log/amazon
 ```
 
-**What it means:** `df` queries mounted file systems for total space, used space, available space, and percentage used (`Use%` or `IUse%`).
+**Key Flags:**
+- `lsblk -f`: Displays filesystem type (`FSTYPE`), `UUID`, and `MOUNTPOINTS`.
+- `df -hT`: `-h` = human-readable (`G`/`M`), `-T` = show filesystem type (`ext4`, `xfs`).
+- `du -sh`: `-s` = summary total for each argument, `-h` = human-readable sizes.
+
+### Partitioning, Formatting & Mounting (`fdisk`, `mkfs`, `mount`)
+
+> ⚠️ **WARNING:** `fdisk` and `mkfs` modify or erase all data on the target device. Always verify the exact device name with `lsblk` before running them!
+
+```bash
+# Inspect partition table of a specific disk (read-only)
+sudo fdisk -l /dev/nvme1n1
+```
+Expected output:
+```text
+Disk /dev/nvme1n1: 10 GiB, 10737418240 bytes, 20971520 sectors
+Disk model: Amazon Elastic Block Store
+Units: sectors of 1 * 512 = 512 bytes
+```
+
+```bash
+# Format a disk/partition with ext4 (or use mkfs.xfs for XFS)
+sudo mkfs.ext4 /dev/nvme1n1
+
+# Mount the formatted disk to an existing empty directory
+sudo mount /dev/nvme1n1 /mnt/data
+```
+
+**Amazon Linux 2023 vs Ubuntu Differences:**
+- **Default root filesystem:** Amazon Linux 2023 uses **XFS** (`mkfs.xfs` available by default); Ubuntu EC2 AMIs use **ext4** (`mkfs.ext4` available by default, and `xfsprogs` can be installed via `sudo apt install xfsprogs` if XFS is needed).
+- **Device naming on AWS EC2:** Modern Nitro instances (`t3`, `m5`, `c5`) name EBS volumes `/dev/nvme0n1`, `/dev/nvme1n1` regardless of the AWS Console device name (like `/dev/sdf`). Older Xen instances (`t2.micro`) use `/dev/xvda`, `/dev/xvdf`.
 
 ---
 
-### 6. Find What Is Consuming Disk Space with `du`
+## 5. AWS EC2 Practical
 
-- **Permissions:** Normal user for directories you own; `sudo` needed for system directories like `/var/log` or `/var/lib`.
-- **Key Options:** `-s` (summary total for each argument), `-h` (human-readable), `--max-depth=1` (summarize one level deep).
+> 🖥️ **Connect to your EC2 first:**
+> ```powershell
+> # From Windows PowerShell
+> ssh -i "your-key.pem" ec2-user@your-ec2-public-ip
+> # Ubuntu: replace ec2-user with ubuntu
+> ```
 
-```bash
-sudo du -h --max-depth=1 /var/log
-```
-
-**Expected Output:**
-
-```text
-1.4G    /var/log/journal
-320M    /var/log/nginx
-12M     /var/log/apt
-1.8G    /var/log
-```
-
-**What it means:** Unlike `df` (which reports filesystem capacity), `du` walks directories and sums actual file sizes—helping you pinpoint which folder is filling up the disk.
-
----
-
-### 7. Manage Flexible Storage with LVM
-
-- **Permissions:** `sudo` / `root` required.
-- **Distro Difference:** Ensure `lvm2` is installed (`sudo apt install lvm2` on Ubuntu/Debian; `sudo dnf install lvm2` on RHEL/Rocky if missing).
-
-```bash
-# 1. Initialize Physical Volume
-sudo pvcreate /dev/nvme1n1
-
-# 2. Create Volume Group named vg_app
-sudo vgcreate vg_app /dev/nvme1n1
-
-# 3. Create a 20G Logical Volume named lv_data
-sudo lvcreate -L 20G -n lv_data vg_app
-
-# 4. Format and mount
-sudo mkfs.xfs /dev/vg_app/lv_data
-sudo mkdir -p /app
-sudo mount /dev/vg_app/lv_data /app
-
-# 5. Later: Extend LV by 10G AND resize the filesystem online (-r)
-sudo lvextend -r -L +10G /dev/vg_app/lv_data
-```
-
-Inspect LVM layers concisely with:
-
-```bash
-sudo pvs
-sudo vgs
-sudo lvs
-```
-
-**Expected Output (`sudo lvs`):**
-
-```text
-  LV      VG     Attr       LSize  Pool Origin Data%  Meta%  Move Log Cpy%Sync Convert
-  lv_data vg_app -wi-ao---- 30.00g
-```
-
-**What it means:** Passing `-r` (`--resizefs`) to `lvextend` automatically runs `resize2fs` (for `ext4`) or `xfs_growfs` (for `xfs`) in one safe step, avoiding the common mistake of extending the volume without extending the file system.
+### Exercise 1: Check Current Disk Usage and Locate Large Folders
+1. View all attached disks and current filesystem usage:
+   ```bash
+   lsblk
+   df -hT
+   ```
+   Expected output:
+   ```text
+   NAME          MAJ:MIN RM SIZE RO TYPE MOUNTPOINTS
+   nvme0n1       259:0    0   8G  0 disk
+   ├─nvme0n1p1   259:1    0   8G  0 part /
+   └─nvme0n1p128 259:2    0  10M  0 part /boot/efi
+   ```
+2. Find the top 5 largest directories under `/var`:
+   ```bash
+   sudo du -sh /var/* 2>/dev/null | sort -hr | head -n 5
+   ```
+   **What this teaches:** Distinguishing between block devices (`lsblk`), filesystem-level free space (`df`), and directory-level disk consumption (`du`).
 
 ---
 
-### 8. Configure and Check Swap Space
-
-- **Permissions:** `swapon --show` and `free -h` run as a normal user; creating/enabling swap requires `sudo` / `root`.
-
-```bash
-free -h
-swapon --show
-```
-
-**Expected Output (`swapon --show`):**
-
-```text
-NAME      TYPE SIZE USED PRIO
-/swapfile file   2G   0B   -2
-```
-
-Create a 2 GB swap file safely:
-
-```bash
-sudo fallocate -l 2G /swapfile
-sudo chmod 600 /swapfile
-sudo mkswap /swapfile
-sudo swapon /swapfile
-# Add to /etc/fstab for persistence:
-# /swapfile  none  swap  sw  0  0
-```
-
-**What it means:** `chmod 600` ensures only `root` can read/write `/swapfile` (a critical security requirement because swap can contain sensitive RAM contents like passwords or keys). Note: on XFS or Btrfs, if `fallocate` fails with holes, use `sudo dd if=/dev/zero of=/swapfile bs=1M count=2048 status=progress`.
-
----
-
-## Real-World DevOps Use Cases
-
-### Scenario 1: Expanding a Full AWS EC2 EBS Volume With Zero Downtime
-
-**Situation:** A production web server on AWS EC2 hits 95% disk usage on its root volume (`/dev/nvme0n1p1`). You increase the EBS volume from 30 GB to 60 GB in the AWS Console/Terraform, but `df -h` inside Linux still shows 30 GB.
-
-**Solution:**
-1. Verify the kernel sees the enlarged underlying disk (`60G` on `nvme0n1`, `30G` on `nvme0n1p1`):
+### Exercise 2: Create, Partition (Optional), Format, and Mount a New EBS Volume
+1. **In AWS Console:** Go to **EC2 → Volumes → Create volume** (`gp3`, `2 GiB`, **in the exact same Availability Zone** as your EC2 instance). Select the volume → **Actions → Attach volume** → pick your EC2 instance and set device `/dev/sdf`.
+2. Verify the new disk appears on your EC2 server:
+   ```bash
+   lsblk -f
+   ```
+   Expected output (note `nvme1n1` has no `FSTYPE` or `MOUNTPOINTS` yet):
+   ```text
+   NAME        FSTYPE FSVER LABEL UUID MOUNTPOINTS
+   nvme0n1
+   ├─nvme0n1p1 xfs          /     ...  /
+   ...
+   nvme1n1
+   ```
+   *(On `t2.micro`, this may appear as `xvdf` instead of `nvme1n1`. Adjust the device name in the commands below accordingly.)*
+3. *(Optional partitioning step)* Create a single Linux partition using `fdisk`:
+   > ⚠️ **WARNING:** Double-check you are targeting the new empty disk (`/dev/nvme1n1`), never your OS disk (`/dev/nvme0n1`).
+   ```bash
+   sudo fdisk /dev/nvme1n1
+   ```
+   Press: `n` (new partition) → `p` (primary) → `1` → `Enter` (default first sector) → `Enter` (default last sector) → `w` (write changes and exit).
+   Verify the partition `/dev/nvme1n1p1` now exists:
    ```bash
    lsblk
    ```
-2. Extend partition `1` to fill the new disk space using `growpart` (note the space before `1`):
-   - **Ubuntu/Debian:** Ensure `cloud-guest-utils` is installed.
-   - **RHEL/Rocky Linux:** Ensure `cloud-utils-growpart` is installed.
+4. Format the new partition with `ext4` (works on both AL2023 and Ubuntu):
    ```bash
-   sudo growpart /dev/nvme0n1 1
+   sudo mkfs.ext4 /dev/nvme1n1p1
    ```
-3. Grow the file system online (without unmounting):
-   - **On Ubuntu/Debian (`ext4`):**
-     ```bash
-     sudo resize2fs /dev/nvme0n1p1
-     ```
-   - **On RHEL/Rocky Linux (`xfs`):**
-     ```bash
-     sudo xfs_growfs /
-     ```
-4. Confirm with `df -hT /` that the full 60 GB is now available.
+   Expected output:
+   ```text
+   mke2fs 1.46.5 (30-Dec-2021)
+   Creating filesystem with 524027 4k blocks and 131072 inodes
+   ...
+   Writing superblocks and filesystem accounting information: done
+   ```
+5. Create a mount point, mount the partition, and test writing a file:
+   ```bash
+   sudo mkdir -p /mnt/ebs-data
+   sudo mount /dev/nvme1n1p1 /mnt/ebs-data
+   df -hT /mnt/ebs-data
+   echo "Persistent EC2 data" | sudo tee /mnt/ebs-data/hello.txt
+   ```
+   **What this teaches:** The full lifecycle of taking raw AWS EBS storage from unformatted block device to usable Linux directory.
 
 ---
 
-### Scenario 2: Attaching a Dedicated Persistent Data Volume for a Database
-
-**Situation:** You provision a PostgreSQL server in production. Storing database files on the OS root disk risks filling the OS partition and makes snapshots/upgrades harder.
-
-**Solution:**
-1. Attach a dedicated 200 GB EBS `gp3` volume in AWS and identify it with `lsblk` (e.g., `/dev/nvme1n1`).
-2. Format it directly or partition it (`mkfs.xfs /dev/nvme1n1` or `/dev/nvme1n1p1` depending on team standards—or use LVM so you can span multiple EBS volumes later).
-3. Retrieve its `UUID` with `sudo blkid`.
-4. Mount it at `/var/lib/postgresql` and add it to `/etc/fstab` using `UUID=...` and `defaults,nofail`.
-5. Validate with `sudo findmnt --verify && sudo mount -a` before starting PostgreSQL.
-
----
-
-## Troubleshooting
-
-| Symptom / Error | Likely Cause | How to Investigate | Safe Fix |
-| :--- | :--- | :--- | :--- |
-| `No space left on device`, but `df -h` shows free GB | **1.** Inode exhaustion (millions of tiny files)<br>**2.** Deleted file still held open by a running process | Run `df -i` to check `IUse%`.<br>Run `sudo lsof +L1` to list deleted-but-open files. | Remove tiny temp/cache files (for inodes), or gracefully reload/restart the process holding the deleted log file (never `kill -9` a database). |
-| `umount: /data: target is busy` | A shell session (`cd /data`) or service still has files open inside `/data` | Run `sudo lsof +f -- /data` or `sudo fuser -vm /data`. | `cd` out of `/data`, or cleanly stop the service using `/data`, then run `sudo umount /data`. Avoid `umount -l` in production as it hides active I/O. |
-| Server boots into **Emergency Mode** after editing `/etc/fstab` | Typo in `UUID`, wrong filesystem type, or a detached volume without `nofail` | Boot into single-user/emergency shell or attach OS disk to a rescue EC2 instance. | Run `mount -o remount,rw /`, fix `/etc/fstab`, verify with `findmnt --verify`, and reboot. |
-| Resized cloud disk, `lsblk` shows new size, `df -h` does not | Partition and/or file system was not expanded after resizing the block device | Compare disk size vs partition size in `lsblk`, and check `FSTYPE` with `lsblk -f`. | Run `sudo growpart <disk> <part_num>`, then `sudo resize2fs <part>` (`ext4`) or `sudo xfs_growfs <mountpoint>` (`xfs`). |
-
----
-
-## Best Practices
-
-- **Always use `UUID=` in `/etc/fstab`:** Device names like `/dev/sdb` or `/dev/nvme1n1` can change order across reboots in cloud and virtualized environments. `UUID` uniquely identifies the file system.
-- **Always validate `/etc/fstab` before rebooting:** Run `sudo findmnt --verify` and `sudo mount -a`. A single syntax error can prevent a headless cloud server from booting.
-- **Add `nofail` to non-critical data disks:** Using `defaults,nofail` lets the OS finish booting even if a secondary volume is temporarily detached.
-- **Snapshot or back up before modifying disks:** Always take an EBS snapshot or VM snapshot before running `fdisk`, `lvreduce`, or `resize2fs`.
-- **Security Hardening:**
-  - Set `chmod 600` on any swap file so non-root users cannot inspect memory pages.
-  - Mount untrusted or temporary directories (like `/tmp` or web upload folders) with `nodev,nosuid,noexec` where application behavior permits.
-  - Enable encryption at rest (e.g., AWS EBS KMS encryption or LUKS) for volumes storing sensitive customer or compliance data.
-- **Mistakes Beginners Should Avoid:**
-  - Running `mkfs` on a disk that already contains data (this wipes the file system index).
-  - Attempting to shrink an `xfs` file system (`xfs` only grows; shrinking requires backing up, recreating a smaller volume, and restoring).
-  - Running `lvextend` without `-r` and wondering why `df -h` didn't change.
+### Exercise 3: Configure Auto-Mount Across Reboots with `/etc/fstab`
+1. Find the **UUID** of your new partition (always use UUID instead of `/dev/nvme1n1p1`, because NVMe device numbers can change on reboot):
+   ```bash
+   sudo blkid /dev/nvme1n1p1
+   ```
+   Expected output:
+   ```text
+   /dev/nvme1n1p1: UUID="e4a1b2c3-d4e5-6789-0abc-def123456789" BLOCK_SIZE="4096" TYPE="ext4"
+   ```
+2. Back up `/etc/fstab` before editing:
+   ```bash
+   sudo cp /etc/fstab /etc/fstab.bak
+   ```
+3. Append your volume to `/etc/fstab` using `nofail` (crucial in AWS so a detached volume never prevents your EC2 from booting):
+   ```bash
+   # Replace the UUID below with your actual UUID from blkid
+   echo 'UUID=e4a1b2c3-d4e5-6789-0abc-def123456789  /mnt/ebs-data  ext4  defaults,nofail  0  2' | sudo tee -a /etc/fstab
+   ```
+4. **Always test `/etc/fstab` before rebooting** using `umount` and `mount -a`:
+   ```bash
+   sudo umount /mnt/ebs-data
+   sudo mount -a
+   df -h /mnt/ebs-data
+   ```
+   If `sudo mount -a` returns no errors and `df -h` shows `/mnt/ebs-data` mounted, it is safe to reboot (`sudo reboot`) and verify `/mnt/ebs-data/hello.txt` is still there.
+   **What this teaches:** Safe `/etc/fstab` configuration with UUIDs and `nofail` to avoid EC2 boot failures.
 
 ---
 
-## Interview Preparation
-
-### 1. What is the difference between `df` and `du`, and why can they report different numbers?
-**Answer:** `df` inspects file system metadata (superblocks) to report total, used, and available space on mounted file systems. `du` traverses a directory tree and sums the sizes of visible files. They can disagree when a running process deletes a large file (like an active log file) while still holding the file descriptor open: `du` no longer sees the file, so it reports less usage, while `df` still counts those blocks as allocated until the process closes the file or restarts.
-
-### 2. Compare `ext4` and `xfs`. When would you choose one over the other?
-**Answer:** `ext4` is the default on Ubuntu/Debian and supports both growing and offline shrinking, making it flexible for general workloads. `xfs` is the default on RHEL/Rocky Linux and excels at high-throughput, parallel I/O, and large files/volumes—but it **cannot be shrunk**. Choose `xfs` for large databases or high-I/O data disks where you only expect to grow; choose `ext4` when shrink capability or broad compatibility with smaller general-purpose workloads is needed.
-
-### 3. Why should you use `UUID` instead of `/dev/sdb1` in `/etc/fstab`?
-**Answer:** Kernel device names (`/dev/sdb1`, `/dev/nvme1n1p1`) are assigned dynamically during hardware discovery and can shift if you add, remove, or reorder disks or PCIe/NVMe controllers. If `/dev/sdb1` becomes `/dev/sdc1` on reboot, `/etc/fstab` will fail to mount—or worse, mount the wrong disk. A `UUID` is stored inside the file system header itself and stays constant regardless of device order.
-
-### 4. *(Scenario)* An application crashes with `No space left on device`, but `df -h` shows 40% free disk space. How do you troubleshoot?
-**Answer:** Two main causes explain this:
-1. **Inode exhaustion:** Run `df -i`. If `IUse%` is 100%, millions of tiny files (e.g., session files, mail queues, or uncleaned temp files) have consumed every file pointer. Locate the directory with many files and clean them up.
-2. **Reserved root blocks (`ext4`):** By default, `ext4` reserves 5% of blocks for `root`. A non-root service hits `No space left on device` at 95% usage even though `df` shows free blocks.
-*(Also check `lsof +L1` if `du` and `df` disagree, though `df -h` itself normally reflects open deleted files.)*
-
-### 5. *(Scenario)* You expanded an AWS EBS volume from 50 GB to 100 GB, but `df -h` inside your EC2 instance still shows 50 GB. What are your exact steps?
-**Answer:** Resizing the EBS block device in AWS does not automatically resize the partition or file system inside Linux:
-1. Run `lsblk` to confirm the disk (`/dev/nvme0n1` or `/dev/nvme1n1`) now shows 100 GB.
-2. If the volume uses a partition, extend the partition table with `sudo growpart /dev/nvme0n1 1` (or `parted`). *(Skip this step if formatted directly on the raw disk or using LVM directly on the disk.)*
-3. Expand the file system online: `sudo resize2fs /dev/nvme0n1p1` for `ext4`, or `sudo xfs_growfs /mountpoint` for `xfs`.
-4. Verify with `df -hT`.
+### Cleanup (Avoid AWS Charges)
+1. Unmount the volume and remove the `/etc/fstab` entry on EC2:
+   ```bash
+   sudo umount /mnt/ebs-data
+   sudo cp /etc/fstab.bak /etc/fstab
+   ```
+2. **In AWS Console:** Go to **EC2 → Volumes** → select your `2 GiB` test volume → **Actions → Detach volume** → once state is `available`, select **Actions → Delete volume**.
 
 ---
 
-## Quick Revision
+## 6. Real-World DevOps Usage
 
-### Key Takeaways
+- **Docker & Container Storage:** Production servers mount a dedicated high-IOPS EBS volume at `/var/lib/docker` so container images and overlay layers never fill up the OS root disk (`/`).
+- **Jenkins / CI Runners:** Build workspaces (`/var/lib/jenkins`) are placed on separate EBS volumes so artifacts and caches can be resized or snapshotted independently of the OS.
+- **Nginx & Log Management:** When Nginx or application logs spike, DevOps engineers immediately run `df -h` and `du -sh /var/log/*` to pinpoint the bloated log file before the server stops accepting requests.
+- **Ansible Automation:** Teams automate partitioning, `mkfs`, and `/etc/fstab` entries across fleets using Ansible's `filesystem` and `mount` modules (`ansible.posix.mount`) for repeatable server provisioning.
 
-- Storage follows a pipeline: **Block Device → Partition / LVM → File System (`ext4`/`xfs`) → Mount Point → `/etc/fstab`**.
-- `ext4` (Ubuntu/Debian default) can shrink offline and grow online; `xfs` (RHEL/Rocky default) can **only grow online** and **never shrink**.
-- Always verify `/etc/fstab` changes with `sudo findmnt --verify` and `sudo mount -a` before rebooting.
-- On modern AWS EC2 instances, EBS volumes appear as `/dev/nvme*` devices—always confirm device names with `lsblk`.
+---
 
-### Commands Cheat Sheet
+## 7. Troubleshooting
 
-| Command | Purpose | Permission | Common Example |
-| :--- | :--- | :--- | :--- |
-| `lsblk` | List disks, partitions, UUIDs, mounts | Normal user | `lsblk -f` |
-| `fdisk` | Create/inspect MBR or GPT partitions | `sudo` / root | `sudo fdisk /dev/sdb` |
-| `mkfs.ext4` / `mkfs.xfs` | Format a partition or LV | `sudo` / root | `sudo mkfs.xfs /dev/sdb1` |
-| `blkid` | Print device `UUID` and filesystem type | `sudo` / root | `sudo blkid /dev/sdb1` |
-| `mount` / `umount` | Attach or detach a filesystem | `sudo` / root | `sudo mount /dev/sdb1 /data` |
-| `findmnt` | Verify `/etc/fstab` & view mount tree | Normal / `sudo` | `sudo findmnt --verify` |
-| `df` | Show disk & inode free space | Normal user | `df -hT` / `df -i` |
-| `du` | Measure directory disk usage | Normal / `sudo` | `sudo du -h --max-depth=1 /var` |
-| `lvextend` | Grow an LVM volume and filesystem | `sudo` / root | `sudo lvextend -r -L +10G /dev/vg/lv` |
-| `growpart` | Expand a partition to fill new disk size | `sudo` / root | `sudo growpart /dev/nvme0n1 1` |
-| `resize2fs` / `xfs_growfs` | Expand `ext4` / `xfs` file system online | `sudo` / root | `sudo xfs_growfs /data` |
-| `swapon` / `free` | Inspect or enable swap space | Normal / `sudo` | `swapon --show` / `free -h` |
+| Error / Problem | Cause | Fix |
+|----------------|-------|-----|
+| `mount: /mnt/data: wrong fs type, bad option, bad superblock` | The disk/partition has not been formatted yet, or wrong filesystem type specified | Run `lsblk -f` to check `FSTYPE`; format an empty disk with `sudo mkfs.ext4 /dev/nvme1n1` |
+| `umount: /mnt/data: target is busy` | A shell or process (like Nginx or `cd /mnt/data`) is currently using files inside the mount point | `cd ~` out of the folder, or find the process with `sudo lsof +f -- /mnt/data` and stop it before unmounting |
+| EC2 fails SSH/boot after editing `/etc/fstab` | Syntax error in `/etc/fstab` or missing volume without `nofail` | Always test with `sudo mount -a` before rebooting; always add `nofail` to non-root EBS entries |
+| `No space left on device` even though `df -h` shows free GBs | **Inodes are 100% full** (millions of tiny files exhausted available file entries) | Run `df -i` to verify `IUse%` is 100%, then find and delete directories with huge counts of tiny files |
+| New EBS volume not visible in AWS Attach menu for EC2 | EBS volume was created in a different Availability Zone (e.g., `us-east-1b` vs `us-east-1a`) | Snapshot the volume and create a new volume from that snapshot in the EC2 instance's AZ |
 
-### Remember for Real-World DevOps Work
+---
 
-1. **Check twice, format once:** A wrong device letter in `mkfs` or `fdisk` causes instant data loss.
-2. **Watch both bytes and inodes:** Always monitor `df -h` *and* `df -i` in production alerts.
-3. **Never trust `/dev/sdX` in `/etc/fstab`:** Use `UUID` + `nofail` for external volumes, and test with `mount -a` before any reboot.
+## 8. Interview Questions
+
+**Beginner:**
+1. **Q: What is the difference between `df` and `du`?**
+   **A:** `df` (disk free) reports overall free and used space on mounted **filesystems**, while `du` (disk usage) calculates how much space specific **files and directories** consume.
+
+2. **Q: Why should you use a `UUID` instead of `/dev/nvme1n1` in `/etc/fstab`?**
+   **A:** Device names like `/dev/nvme1n1` can change order across reboots or hardware changes; a `UUID` uniquely identifies the formatted filesystem and never changes.
+
+3. **Q: Why do you format a disk with `mkfs` before mounting it?**
+   **A:** A raw EBS volume has no directory structure or metadata; `mkfs` creates the filesystem (`ext4` or `xfs`) so Linux can organize, track, and read/write files.
+
+**Intermediate:**
+4. **Q: An application throws `No space left on device`, but `df -h` shows 40% disk space free. What is happening and how do you check?**
+   **A:** The filesystem likely ran out of **inodes** (too many small files, such as stuck session/queue files) or a deleted file is still held open by a running process. Run `df -i` to check inode usage and `sudo lsof +L1` to find deleted-but-open files.
+
+5. **Q: You mounted an EBS volume manually and rebooted the EC2 instance, and now the folder is empty. Why?**
+   **A:** Manual `mount` commands do not survive reboots; the mount entry must be added to `/etc/fstab` (preferably with `UUID` and `defaults,nofail`), and your files are still safely on the unmounted EBS volume.
+
+---
+
+## 9. Quick Revision
+
+| Concept | Key Point |
+|---------|-----------|
+| Block device (`/dev/nvme*` / `/dev/xvd*`) | Raw unformatted virtual disk attached to Linux |
+| `lsblk` / `blkid` | Inspect attached disks, partitions, and filesystem UUIDs |
+| `df -h` vs `du -sh` | `df` = filesystem space left; `du` = folder/file size used |
+| `mkfs.ext4` / `mkfs.xfs` | Formats a disk/partition (erases existing data) |
+| `mount` & `/etc/fstab` | Attaches filesystem to a directory; `/etc/fstab` persists across reboots |
+| `nofail` in `/etc/fstab` | Prevents EC2 boot failure if a secondary EBS volume is missing |
+
+**Must-remember commands:**
+```bash
+lsblk -f                   # View disks, partitions, filesystems, and UUIDs
+df -hT                     # Check mounted disk space and filesystem types
+du -sh /var/*              # Check folder sizes to find what fills a disk
+sudo mkfs.ext4 /dev/nvme1n1 # Format a new disk with ext4 (destructive!)
+sudo mount -a              # Safely test /etc/fstab before rebooting
+```
+
+---
+*Topic 11 of 20 | Linux Fundamentals for DevOps*

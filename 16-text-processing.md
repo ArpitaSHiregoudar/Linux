@@ -1,522 +1,360 @@
-# Text Processing and Filtering: Turning Raw Server Logs into Actionable Answers
-
-Linux text processing is the art of searching, extracting, transforming, and summarizing plain-text files and command outputs directly from the terminal without opening a heavy editor or writing a full program.
-
----
-
-## What is it?
-
-In Linux, almost everything—configuration files, system logs, user lists, and command outputs—is stored or displayed as **plain text**. **Text processing and filtering** means reading that text as a stream of lines and using small, specialized command-line tools to keep only what matters, reshape it, count it, or pass it to the next command.
-
-### Real-World Analogy
-
-Imagine you receive a 5,000-page printed phone book and need to find out which customers in one city called support more than three times today. You would not read every page from top to bottom with a highlighter. Instead, you would run the pages through an **assembly line of specialists**:
-
-1. One person pulls out only pages from today's city (`grep`).
-2. Another cuts out just the customer name column (`cut` or `awk`).
-3. Another puts the names in alphabetical order (`sort`).
-4. Another counts how many times each name repeats (`uniq -c`).
-
-Linux works the exact same way using small tools connected together.
-
-### Key Technical Terms
-
-- **Standard Input (`stdin`)**: The stream of text data flowing *into* a command (by default from your keyboard, or from a file/previous command).
-- **Standard Output (`stdout`)**: The normal text output produced by a command (by default printed on your screen).
-- **Standard Error (`stderr`)**: A separate output stream used for error messages so errors do not accidentally mix into your filtered data.
-- **Pipe (`|`)**: An operator that sends the `stdout` of one command directly into the `stdin` of the next command.
-- **Delimiter**: A character (such as `,`, `:`, space, or tab) that separates columns or fields in a line of text.
-- **Regular Expression (Regex)**: A compact pattern language (for example, `^Error` or `[0-9]+`) used to match text patterns rather than only exact words.
+# Text Processing and Filtering
+> Extract, transform, sort, and summarize logs and config files directly from the Linux terminal using standard CLI streams.
 
 ---
 
-## Why is it needed?
-
-Production servers generate gigabytes of log lines every day across web servers, databases, kernels, and containers. When a website goes down at 2:00 AM, opening a 4 GB log file in a graphical text editor—or even `nano`/`vim`—can freeze the terminal or exhaust server memory.
-
-Linux administrators and DevOps engineers rely on text processing because:
-
-- **Speed and low memory usage**: Stream tools read text line by line instead of loading the whole file into RAM.
-- **Remote troubleshooting**: Over an SSH session to an AWS EC2 instance, you only have a terminal—no GUI tools.
-- **Automation and scripting**: CI/CD pipelines, cron jobs, health checks, and AWS CLI output parsing depend on extracting exact values reliably.
-- **Safe log investigation**: You can filter, count, and inspect live production logs in read-only mode without modifying them.
+## 1. Introduction
+- **Text processing** means reading, searching, modifying, and summarizing plain-text files (logs, configs, CSVs) without opening an editor.
+- Linux treats almost everything—application logs, `/etc` configs, and command outputs—as plain text lines.
+- **Filtering** narrows thousands of lines down to only the errors, IPs, or values you care about.
+- Tools work together in pipelines (`|`), where one command's output becomes the next command's input.
+- **Analogy:** Think of a coffee filter and grinder—raw log lines pour in at the top, and each piped tool removes noise until only clean, structured insights drip out.
 
 ---
 
-## How does it work?
+## 2. Why Is It Needed?
+- **Fast Incident Debugging on EC2:** Quickly pinpoint `502`/`500` errors or failed SSH logins inside multi-gigabyte logs over a lightweight SSH session.
+- **Zero-Dependency Automation:** Tools like `grep`, `sed`, `awk`, and `cut` are preinstalled on virtually every Linux server and CI/CD runner.
+- **Dynamic Config Updates:** Patch ports, endpoints, or feature flags in config files automatically during EC2 user-data scripts or CI/CD deploys.
+- **Log Aggregation & Reporting:** Count unique client IPs, top error codes, or line counts without importing logs into external tools.
 
-Text processing in Linux follows the **Unix Philosophy**: *write programs that do one thing well and work together through text streams*.
+---
 
-Step by step, a typical text-filtering pipeline works like this:
+## 3. How It Works
+1. **Input Stream:** Text enters from a file (`app.log`) or standard input (`stdin`) via a pipe (`|`).
+2. **Line-by-Line Processing:** Utilities read one line at a time into memory, keeping RAM usage tiny even on large files.
+3. **Pattern Matching & Splitting:** Tools match regex/text patterns (`grep`, `sed`) or split lines into columns using delimiters (`cut`, `awk`).
+4. **Pipeline Chaining:** Standard output (`stdout`) streams into the next command (`sort`, `uniq`, `wc`) or directly to `xargs` as command arguments.
 
-1. **Read**: A source (a file like `/var/log/nginx/access.log` or a command like `ps aux`) emits lines of text.
-2. **Filter**: A tool like `grep` keeps only lines matching a pattern (for example, HTTP `500` errors).
-3. **Extract / Transform**: Tools like `cut`, `awk`, `tr`, or `sed` pull out specific fields, clean characters, or replace text.
-4. **Aggregate**: Tools like `sort`, `uniq`, and `wc` order lines, remove or count duplicates, and total the results.
-5. **Output or Act**: The final text is printed to the terminal, saved cleanly with `tee` or `>`, or converted into arguments for another command using `xargs`.
-
-```mermaid
-flowchart LR
-    A["Raw Log File or Command Output"] --> B["Filter lines (grep)"]
-    B --> C["Extract or edit fields (cut, awk, sed, tr)"]
-    C --> D["Order and summarize (sort, uniq, wc)"]
-    D --> E["Save or execute (tee, xargs)"]
+```
+[ app.log ] ──▶ grep "ERROR" ──▶ awk '{print $1}' ──▶ sort | uniq -c ──▶ [ Top Error IPs ]
 ```
 
 ---
 
-## Important Concepts
+## 4. Important Commands
 
-### 1. Streams vs. In-Place Editing
-
-Most text tools (`grep`, `awk`, `cut`, `sort`, `tr`, `sed` by default) are **non-destructive**: they read input, print transformed output to the screen, and **never alter the original file**. Only specific flags like `sed -i` overwrite a file on disk.
-
-### 2. Sorting Before Deduplicating (`sort | uniq`)
-
-The `uniq` command only detects **adjacent** duplicate lines. If identical lines are scattered across a file, `uniq` alone will miss them. Always run `sort` right before `uniq`.
-
-### 3. Field Extraction: `cut` vs. `awk`
-
-| Feature | `cut` | `awk` |
-| :--- | :--- | :--- |
-| Best for | Strict single-character delimiters (CSV, `/etc/passwd`) | Space-separated logs with irregular spacing |
-| Multiple spaces | Treats each space as a separate delimiter | Automatically treats runs of spaces/tabs as one separator |
-| Reordering columns | Prints in original order only | Can reorder, format, and perform math |
-
-### 4. Grouping the 11 Core Tools by Role
-
-| Role | Tools | Primary Job |
-| :--- | :--- | :--- |
-| **Search & Compare** | `grep`, `diff` | Find matching lines; compare two files line by line |
-| **Extract & Transform** | `cut`, `awk`, `sed`, `tr` | Slice columns, process fields, find/replace, translate characters |
-| **Order & Count** | `sort`, `uniq`, `wc` | Sort lines, filter/count duplicates, count lines/words/bytes |
-| **Route & Execute** | `tee`, `xargs` | Write to screen and file simultaneously; turn text lines into command arguments |
+| Command | What it does | Needs sudo? |
+|---------|-------------|-------------|
+| `grep` | Searches for text or regex patterns in files/streams | No (Yes for `/var/log/secure` or `auth.log`) |
+| `sed` | Stream editor for find/replace, deleting, or printing lines | No (Yes to edit system configs in `/etc`) |
+| `awk` | Column-based text processor for extracting fields and totals | No |
+| `cut` | Extracts specific character ranges or delimiter-separated columns | No |
+| `sort` | Orders lines alphabetically, numerically, or by column | No |
+| `uniq` | Collapses or counts adjacent duplicate lines | No |
+| `wc` | Counts lines, words, and bytes/characters | No |
+| `xargs` | Converts stdin text into arguments for another command | Depends on target command |
 
 ---
 
-## Practical Linux Commands
+### `grep` — Search & Filter Lines
 
-> [!NOTE]
-> **Permissions & Distro Differences:**
-> - **Permissions**: Running these commands on your own files or command outputs requires **normal-user** permissions. Reading system logs (such as `/var/log/auth.log`, `/var/log/secure`, `/var/log/syslog`, or `/var/log/messages`) or editing `/etc/` files requires **`sudo` / root** permissions.
-> - **Ubuntu/Debian vs. RHEL/Rocky Linux**: The GNU versions of `grep`, `sed`, `awk` (`gawk` on RHEL/Rocky; `mawk` or `gawk` on Ubuntu/Debian), `cut`, `sort`, `uniq`, `wc`, `tr`, `diff`, `tee`, and `xargs` behave almost identically. The main practical difference is **system log file paths**:
->   - System logs: `/var/log/syslog` (Ubuntu/Debian) vs. `/var/log/messages` (RHEL/Rocky Linux)
->   - SSH/Auth logs: `/var/log/auth.log` (Ubuntu/Debian) vs. `/var/log/secure` (RHEL/Rocky Linux)
-
----
-
-### 1. `grep` — Search for Patterns in Text
-
-**Syntax:** `grep [OPTIONS] PATTERN [FILE...]`
-
-**Important Options:**
-- `-i`: Case-insensitive search (`error`, `Error`, `ERROR`).
-- `-v`: Invert match (show lines that do **not** match—great for stripping comments).
-- `-n`: Show line numbers.
-- `-r` or `-R`: Search recursively through directories.
-- `-E`: Extended regular expressions (replaces deprecated `egrep`).
-- `-c`: Print only the count of matching lines.
-
-**Example (requires `sudo` for system auth logs):**
 ```bash
-# Ubuntu/Debian:
-sudo grep -i "failed password" /var/log/auth.log | head -n 3
-
-# RHEL/Rocky Linux:
-sudo grep -i "failed password" /var/log/secure | head -n 3
+# Case-insensitive search with line numbers for "error" in a log file
+grep -in "error" app.log
 ```
-
-**Expected Output:**
+Expected output:
 ```text
-Nov 26 10:14:02 web-01 sshd[1842]: Failed password for invalid user admin from 203.0.113.45 port 51234 ssh2
-Nov 26 10:14:05 web-01 sshd[1842]: Failed password for invalid user admin from 203.0.113.45 port 51234 ssh2
-Nov 26 10:15:11 web-01 sshd[1901]: Failed password for root from 198.51.100.12 port 44810 ssh2
+14:2026-12-01 08:12:03 ERROR Database connection timeout
+29:2026-12-01 08:15:44 error Failed to reach upstream 10.0.1.25
 ```
-*Meaning:* Shows the first 3 failed SSH login attempts with timestamps, daemon PID, target username, and attacker IP.
+
+- `-i`: Ignore case (`Error`, `ERROR`, `error`).
+- `-n`: Show matching line numbers.
+- `-v`: Invert match (exclude lines matching the pattern, great for stripping `#` comments).
+- `-r`: Recursive search across directories (e.g., `grep -rn "listen 80" /etc/nginx/`).
+- `-E`: Extended regex (e.g., `grep -E "500|502|503" access.log`).
+- `-c`: Return only the count of matching lines.
+
+> **AL2023 vs Ubuntu:** Both include GNU `grep`. On Amazon Linux 2023, SSH logs live in journald (`journalctl -u sshd`) or `/var/log/messages` (if `rsyslog` is installed); on Ubuntu, SSH auth logs live in `/var/log/auth.log`.
 
 ---
 
-### 2. `sed` — Stream Editor (Find, Replace, Delete Lines)
+### `sed` — Stream Edit & Replace
 
-**Syntax:** `sed [OPTIONS] 'SCRIPT' [FILE...]`
-
-**Important Options:**
-- `-n`: Suppress automatic printing (commonly paired with `p` to print specific line ranges).
-- `-i.bak`: Edit file in place **after** creating a `.bak` backup copy (safer than bare `-i`).
-- `-E`: Use extended regex.
-
-**Example (normal user for reading/testing; `sudo` when modifying system configs):**
 ```bash
-# Preview replacing Port 80 with 8080 without changing the file
-sed 's/listen 80;/listen 8080;/g' nginx.conf
+# Replace port 8080 with 80 in output (preview without modifying file)
+sed 's/8080/80/g' app.conf
 
-# Print only lines 10 to 15 of a log file
-sed -n '10,15p' app.log
+# Edit file in-place and keep a .bak backup copy
+sed -i.bak 's/DEBUG=true/DEBUG=false/g' .env
 
-# Delete blank lines and '#' comments when viewing a config
-sed -E '/^\s*#|^\s*$/d' /etc/ssh/sshd_config | head -n 4
+# Print only lines 5 through 10 of a file
+sed -n '5,10p' app.log
 ```
-
-**Expected Output (for the third command):**
+Expected output (preview):
 ```text
-Include /etc/ssh/sshd_config.d/*.conf
-Port 22
-PermitRootLogin prohibit-password
-PasswordAuthentication no
+server_port=80
+healthcheck_url=http://localhost:80/health
 ```
-*Meaning:* Strips noisy comments and empty lines so you see only active SSH configuration directives.
+
+- `s/old/new/g`: Substitute all occurrences on each line (`g` = global).
+- `-i` / `-i.bak`: Edit the file in place (use `.bak` to create a rollback backup).
+- `-n` with `p`: Suppress default output and print only requested line ranges (`5,10p`).
+- `/pattern/d`: Delete lines matching a pattern (e.g., `sed '/^#/d' config.ini`).
+
+> **AL2023 vs Ubuntu:** Both use GNU `sed`, so `-i` and `-i.bak` syntax behave identically. (macOS BSD `sed` differs and requires `-i ''`.)
 
 ---
 
-### 3. `awk` — Column and Pattern Processing
+### `awk` — Column Extraction & Reporting
 
-**Syntax:** `awk [OPTIONS] 'pattern { action }' [FILE...]`
-
-**Important Options & Built-in Variables:**
-- `-F','`: Set field delimiter (default is whitespace).
-- `$1, $2, ..., $NF`: First field, second field, and last field (`$NF`).
-- `$0`: The entire line.
-- `NR`: Current line number.
-
-**Example (normal user on readable files; `sudo` on `/var/log/nginx/access.log`):**
 ```bash
-# Print IP ($1), HTTP status ($9), and request path ($7) where status >= 500
-sudo awk '$9 >= 500 {print $1, $9, $7}' /var/log/nginx/access.log
-```
+# Print the 1st and 7th space-separated columns from a log
+awk '{print $1, $7}' access.log
 
-**Expected Output:**
+# Parse /etc/passwd using ":" as delimiter and print username + shell
+awk -F: '{print $1, $NF}' /etc/passwd | head -n 3
+```
+Expected output:
 ```text
-10.0.1.24 502 /api/v1/orders
-10.0.1.88 504 /api/v1/payments
-10.0.1.24 500 /api/v1/checkout
+root /bin/bash
+bin /sbin/nologin
+daemon /sbin/nologin
 ```
-*Meaning:* Quickly isolates server-side failures (`5xx`) along with the client/load-balancer IP and failing endpoint.
+
+- `-F:`: Set field delimiter (default is any whitespace).
+- `$1, $2, $NF`: First field, second field, and last field (`NF` = number of fields).
+- `$0`: Entire line.
+- `NR`: Current line (record) number (e.g., `awk 'NR>1 {sum+=$3} END {print sum}'`).
+
+> **AL2023 vs Ubuntu:** Amazon Linux 2023 ships `gawk` (GNU Awk) as `awk`; minimal Ubuntu ships `mawk` by default. Stick to POSIX features (`-F`, `$1`, `NR`, `END`) so scripts work cleanly on both.
 
 ---
 
-### 4. `cut` — Extract Specific Columns or Characters
+### `cut`, `sort`, `uniq`, `wc` — Slice, Order, Count
 
-**Syntax:** `cut [OPTIONS] [FILE...]`
-
-**Important Options:**
-- `-d ':'`: Set delimiter character.
-- `-f 1,7`: Select fields 1 and 7 (`-f 1-3` for a range).
-- `-c 1-10`: Extract characters 1 through 10.
-
-**Example (normal user—`/etc/passwd` is world-readable):**
 ```bash
-cut -d ':' -f 1,7 /etc/passwd | head -n 4
-```
+# Extract the 2nd comma-separated field, sort, and count unique occurrences
+cut -d',' -f2 users.csv | sort | uniq -c | sort -rn
 
-**Expected Output:**
+# Count total lines in a log file
+wc -l app.log
+```
+Expected output:
 ```text
-root:/bin/bash
-daemon:/usr/sbin/nologin
-www-data:/usr/sbin/nologin
-ubuntu:/bin/bash
+      4 us-east-1
+      2 eu-west-1
+      1 ap-south-1
 ```
-*Meaning:* Extracts only usernames (field 1) and their login shells (field 7) from colon-separated user records.
-
----
-
-### 5. `sort` — Order Lines Alphabetically or Numerically
-
-**Syntax:** `sort [OPTIONS] [FILE...]`
-
-**Important Options:**
-- `-n`: Numeric sort (so `10` comes after `2`, not before).
-- `-r`: Reverse order (largest or Z first).
-- `-k 2`: Sort by column 2.
-- `-h`: Human-readable numeric sort (understands `K`, `M`, `G` like `du -h` output).
-- `-u`: Output only unique lines.
-
-**Example (normal user for home directories; `sudo` for `/var/log`):**
-```bash
-sudo du -sh /var/log/* 2>/dev/null | sort -hr | head -n 4
-```
-
-**Expected Output:**
 ```text
-1.4G    /var/log/journal
-320M    /var/log/nginx
-48M     /var/log/syslog
-12M     /var/log/apt
+142 app.log
 ```
-*Meaning:* Ranks log directories from largest to smallest using human-readable sizes (`G`, `M`) to spot what is filling the disk.
+
+- `cut -d',' -f1,3`: Split by single character `,` and extract fields 1 and 3 (use `awk` instead when columns are separated by variable spaces).
+- `sort -n` / `-r` / `-k2`: Numeric sort (`-n`), reverse order (`-r`), sort by column 2 (`-k2`).
+- `uniq -c` / `-d`: Prefix lines with occurrence count (`-c`) or show only duplicates (`-d`). **Always `sort` before `uniq`**, because `uniq` only checks adjacent lines.
+- `wc -l` / `-w` / `-c`: Count lines (`-l`), words (`-w`), or bytes (`-c`).
 
 ---
 
-### 6. `uniq` — Filter or Count Adjacent Duplicate Lines
+### `xargs` — Build Commands from Output
 
-**Syntax:** `uniq [OPTIONS] [INPUT]`
-
-**Important Options:**
-- `-c`: Prefix each line with its occurrence count.
-- `-d`: Show only lines that appeared more than once.
-- `-u`: Show only lines that appeared exactly once.
-- `-i`: Ignore case differences.
-
-**Example (normal user on readable files):**
 ```bash
-awk '{print $1}' access.log | sort | uniq -c | sort -nr | head -n 3
-```
+# Find .log files older than 7 days and safely pass them to rm
+find /tmp/logs -name "*.log" -mtime +7 -print0 | xargs -0 rm -f
 
-**Expected Output:**
+# Read a list of service names and check each one with a placeholder
+printf "sshd\ncrond\n" | xargs -I {} echo "Checking service: {}"
+```
+Expected output:
 ```text
-   1420 198.51.100.77
-    312 203.0.113.19
-     85 192.0.2.10
+Checking service: sshd
+Checking service: crond
 ```
-*Meaning:* Lists the top 3 IP addresses hitting the server along with their exact request counts.
+
+- `-0` (with `find ... -print0`): Safely handles filenames with spaces or special characters.
+- `-I {}`: Replaces `{}` with each input line instead of appending all inputs at the end.
+- `-n 1`: Passes one argument per command execution.
+- `-P 4`: Runs up to 4 processes in parallel.
 
 ---
 
-### 7. `wc` — Word, Line, and Byte Counter
+## 5. AWS EC2 Practical
 
-**Syntax:** `wc [OPTIONS] [FILE...]`
+> 🖥️ **Connect to your EC2 first:**
+> ```powershell
+> # From Windows PowerShell
+> ssh -i "your-key.pem" ec2-user@your-ec2-public-ip
+> # Ubuntu: replace ec2-user with ubuntu
+> ```
 
-**Important Options:**
-- `-l`: Count lines only (most used in DevOps).
-- `-w`: Count words.
-- `-c`: Count bytes.
+### Exercise 1: Create a Practice Lab with Sample Logs & Configs
+Run these commands to create an isolated lab folder with a sample web access log and app config:
 
-**Example (normal user on readable files):**
 ```bash
-grep "502" /var/log/nginx/error.log | wc -l
-```
+mkdir -p ~/text-lab && cd ~/text-lab
 
-**Expected Output:**
+cat << 'EOF' > access.log
+192.168.1.10 - - [01/Dec/2026:10:00:01] "GET /api/health HTTP/1.1" 200 128
+10.0.2.15 - - [01/Dec/2026:10:00:05] "POST /api/login HTTP/1.1" 401 64
+10.0.2.15 - - [01/Dec/2026:10:00:08] "POST /api/login HTTP/1.1" 401 64
+172.16.0.9 - - [01/Dec/2026:10:01:12] "GET /api/orders HTTP/1.1" 502 512
+192.168.1.10 - - [01/Dec/2026:10:01:30] "GET /api/orders HTTP/1.1" 200 1024
+172.16.0.9 - - [01/Dec/2026:10:02:00] "GET /api/checkout HTTP/1.1" 500 256
+10.0.2.15 - - [01/Dec/2026:10:02:15] "GET /api/health HTTP/1.1" 200 128
+EOF
+
+cat << 'EOF' > app.conf
+# App environment config
+APP_ENV=staging
+APP_PORT=8080
+LOG_LEVEL=DEBUG
+DB_HOST=10.0.1.40
+EOF
+```
+- **Teaches:** Setting up realistic Nginx-style logs and key-value config files safely without touching live `/etc` or `/var/log` files.
+
+---
+
+### Exercise 2: Find Failing Requests and Rank Top Client IPs
+Filter HTTP `4xx`/`5xx` responses and count requests per IP:
+
+```bash
+# 1. Find all 500 or 502 server errors
+grep -E " (500|502) " access.log
+
+# 2. Rank all client IPs by request count (highest first)
+awk '{print $1}' access.log | sort | uniq -c | sort -rn
+```
+Expected output:
 ```text
-47
+172.16.0.9 - - [01/Dec/2026:10:01:12] "GET /api/orders HTTP/1.1" 502 512
+172.16.0.9 - - [01/Dec/2026:10:02:00] "GET /api/checkout HTTP/1.1" 500 256
 ```
-*Meaning:* Tells you immediately that `502` errors occurred 47 times in the error log.
-
----
-
-### 8. `tr` — Translate or Delete Characters
-
-**Syntax:** `tr [OPTIONS] SET1 [SET2]` *(reads only from `stdin`, not directly from a filename argument)*
-
-**Important Options:**
-- `-d`: Delete characters in `SET1`.
-- `-s`: Squeeze repeated consecutive characters into one (great for collapsing multiple spaces).
-
-**Example (normal user):**
-```bash
-# Convert uppercase to lowercase and collapse extra spaces
-echo "ERROR   Connection    TIMEOUT" | tr 'A-Z' 'a-z' | tr -s ' '
-```
-
-**Expected Output:**
 ```text
-error connection timeout
+      3 10.0.2.15
+      2 192.168.1.10
+      2 172.16.0.9
 ```
-*Meaning:* Normalizes messy text casing and whitespace before further parsing.
+- **Teaches:** Combining `grep -E`, `awk`, `sort`, and `uniq -c` to triage outages and identify noisy clients or attackers.
 
 ---
 
-### 9. `diff` — Compare Two Files Line by Line
+### Exercise 3: Strip Comments & Patch Config Safely with `sed` and `cut`
+Inspect active config values and update settings in place with a backup:
 
-**Syntax:** `diff [OPTIONS] FILE1 FILE2`
-
-**Important Options:**
-- `-u`: Unified format (`-` for removed lines, `+` for added lines)—standard in Git and patches.
-- `-i`: Ignore case.
-- `-w`: Ignore all whitespace differences.
-- `-r`: Compare directories recursively.
-
-**Example (normal user, or `sudo` for restricted `/etc` files):**
 ```bash
-diff -u nginx.conf.bak nginx.conf
-```
+# 1. View config without comment or blank lines, and extract keys only
+grep -vE '^(#|$)' app.conf | cut -d'=' -f1
 
-**Expected Output:**
+# 2. Switch staging to production and save backup app.conf.bak
+sed -i.bak -e 's/APP_ENV=staging/APP_ENV=production/' -e 's/LOG_LEVEL=DEBUG/LOG_LEVEL=INFO/' app.conf
+cat app.conf
+```
+Expected output:
 ```text
---- nginx.conf.bak	2026-11-26 09:00:00.000000000 +0000
-+++ nginx.conf	    2026-11-26 09:15:12.000000000 +0000
-@@ -12,7 +12,7 @@
-     server {
--        listen 80;
-+        listen 8080;
-         server_name example.com;
-     }
+APP_ENV
+APP_PORT
+LOG_LEVEL
+DB_HOST
 ```
-*Meaning:* Clearly highlights that line 13 changed from `listen 80;` (`-`) to `listen 8080;` (`+`).
-
----
-
-### 10. `tee` — Split Output to Screen and File
-
-**Syntax:** `command | tee [OPTIONS] FILE`
-
-**Important Options:**
-- `-a`: Append to the file instead of overwriting it.
-
-**Example (`sudo tee` is especially useful when redirecting to root-owned files):**
-```bash
-echo "10.0.2.15 internal-db" | sudo tee -a /etc/hosts
-```
-
-**Expected Output:**
 ```text
-10.0.2.15 internal-db
+# App environment config
+APP_ENV=production
+APP_PORT=8080
+LOG_LEVEL=INFO
+DB_HOST=10.0.1.40
 ```
-*Meaning:* Prints the line to your terminal **and** safely appends it to `/etc/hosts` with root permissions (avoiding permission errors from `sudo echo ... >> /etc/hosts`).
+- **Teaches:** Using `grep -vE` + `cut` to audit configs and `sed -i.bak` to perform safe, reversible updates in deployment scripts.
 
 ---
 
-### 11. `xargs` — Build and Run Commands from Standard Input
+### Exercise 4: Batch Inspect System Users & Process Files with `xargs`
+Count real login shells on your EC2 instance and verify backup files:
 
-**Syntax:** `command | xargs [OPTIONS] TARGET_COMMAND`
-
-**Important Options:**
-- `-0`: Read null-terminated items (pair with `find -print0` to handle spaces in filenames safely).
-- `-n 1`: Pass one item per command execution.
-- `-I {}`: Replace `{}` with the input item anywhere in the target command.
-- `-p`: Prompt for confirmation before running each command (safe for destructive actions).
-
-**Example (normal user on own files; `sudo` on system logs):**
 ```bash
-# Safely compress all .log files older than 7 days in /var/log/app
-sudo find /var/log/app -name "*.log" -mtime +7 -print0 | sudo xargs -0 -n 1 gzip
-```
+# 1. Count how many system accounts use each shell
+awk -F: '{print $NF}' /etc/passwd | sort | uniq -c | sort -rn
 
-**Expected Output:**
+# 2. Find .bak files in ~/text-lab and count their lines via xargs
+find ~/text-lab -name "*.bak" -print0 | xargs -0 wc -l
+```
+Expected output (line counts and shells vary slightly between AL2023 and Ubuntu):
 ```text
-(No output on success; each matching .log file is compressed to .log.gz)
+     24 /sbin/nologin
+      2 /bin/bash
+      1 /bin/sync
 ```
-*Meaning:* Converts the list of old log file paths from `find` into safe individual `gzip` commands, even if filenames contain spaces.
+```text
+ 5 /home/ec2-user/text-lab/app.conf.bak
+```
+- **Teaches:** Auditing `/etc/passwd` with `awk` and safely piping `find` results into `xargs`.
 
 ---
 
-## Real-World DevOps Use Cases
+### Exercise 5: Cleanup Lab Files
+Remove the temporary lab folder when done to keep your EC2 disk clean (and stop/terminate unused EC2 instances from the AWS Console if not needed):
 
-### Scenario 1: Investigating a Traffic Spike & Brute-Force Attack on an AWS EC2 Web Server
-
-**Situation:** CloudWatch alarms show CPU at 95% on an Ubuntu EC2 instance running Nginx, and SSH login latency is high.
-
-**Investigation Pipeline (`sudo` required for system logs):**
 ```bash
-# 1. Find top 5 IP addresses hitting Nginx and count their requests
-sudo awk '{print $1}' /var/log/nginx/access.log | sort | uniq -c | sort -nr | head -n 5
-
-# 2. Check which URLs are triggering 500/502/504 errors
-sudo awk '$9 ~ /^5/ {print $9, $7}' /var/log/nginx/access.log | sort | uniq -c | sort -nr
-
-# 3. Verify if an attacker IP is also brute-forcing SSH (use /var/log/secure on RHEL/Rocky)
-sudo grep "Failed password" /var/log/auth.log | awk '{print $(NF-3)}' | sort | uniq -c | sort -nr | head -n 5
+cd ~ && rm -rf ~/text-lab
 ```
-
-**Why it matters:** Within 10 seconds over SSH, you identify whether the outage is caused by a bot flood, a broken backend API endpoint, or an SSH brute-force attack—without installing extra monitoring agents.
+- **Teaches:** Keeping EC2 instances tidy after hands-on practice.
 
 ---
 
-### Scenario 2: Parsing AWS CLI Output and Automating Safe Config Audits
+## 6. Real-World DevOps Usage
+- **Nginx / ALB Log Triage:** Run `awk '$9 >= 500 {print $7}' /var/log/nginx/access.log | sort | uniq -c | sort -rn` during an incident to immediately identify which API endpoints are throwing `5xx` errors.
+- **EC2 User-Data & CI/CD Templating:** Use `sed -i` in Jenkins or GitHub Actions deploy scripts to inject environment variables, container image tags, or reverse-proxy upstreams before restarting services.
+- **Docker Container Cleanup:** Pipe filtered container or image IDs into `xargs` (e.g., `docker ps -aq --filter status=exited | xargs -r docker rm`) inside nightly maintenance cron jobs.
+- **Ansible / Shell Inventory Parsing:** Use `grep -v '^#'`, `cut`, and `awk` to parse `/etc/hosts`, `.env` files, or AWS CLI `--output text` responses inside automation scripts.
 
-**Situation:** You need to list all running EC2 instances in a VPC, extract their private IPs, and check whether a recent config change on a fleet caused drift.
+---
 
-**Commands (normal user with configured AWS CLI profile):**
+## 7. Troubleshooting
+
+| Error / Problem | Cause | Fix |
+|----------------|-------|-----|
+| `uniq -c` shows duplicate entries separately | `uniq` only compares adjacent identical lines | Always pipe through `sort` first: `sort file \| uniq -c` |
+| `cut -f2` prints the wrong field on space-padded logs | `cut` treats each consecutive space as a separate delimiter | Use `awk '{print $2}'` instead of `cut` for variable whitespace |
+| `sed -i` fails with `Permission denied` on `/etc/...` | System config files are owned by `root` | Run with `sudo sed -i.bak ...` and double-check the command first |
+| `xargs` breaks on filenames containing spaces | Default `xargs` splits on whitespace and newlines | Pair `find ... -print0` with `xargs -0` |
+| `grep: /var/log/auth.log: Permission denied` | Security/auth logs restrict non-root read access | Use `sudo grep ...` (or `sudo journalctl -u sshd` on AL2023) |
+
+---
+
+## 8. Interview Questions
+
+**Beginner:**
+1. Q: Why do we pipe `sort` before `uniq`?
+   A: `uniq` only detects adjacent duplicate lines; `sort` groups identical lines together so `uniq` (or `uniq -c`) can deduplicate or count all occurrences accurately.
+
+2. Q: When should you use `awk` instead of `cut`?
+   A: Use `cut` for fixed single-character delimiters like commas (`-d','`) or colons (`-d':'`). Use `awk` when fields are separated by variable spaces/tabs, or when you need conditions and math.
+
+3. Q: What does `grep -v` do, and when is it useful in DevOps?
+   A: `grep -v` inverts the match to show lines that do *not* contain a pattern—commonly used to exclude `#` comments, blank lines, or noisy health-check requests from logs.
+
+**Intermediate:**
+4. Q: On an EC2 instance, Nginx is throwing intermittent `502` errors. How do you quickly find the top 5 failing URLs from `/var/log/nginx/access.log`?
+   A: Filter for `502`, extract the URL column, count duplicates, and show the top 5:
+   `awk '$9 == 502 {print $7}' /var/log/nginx/access.log | sort | uniq -c | sort -rn | head -n 5`
+
+5. Q: How do you safely replace a value across a config file in a deploy script without risking broken filenames or irreversible mistakes?
+   A: Use `sed -i.bak 's/old/new/g' file.conf` so a `.bak` backup is created automatically, and test the regex first without `-i`.
+
+---
+
+## 9. Quick Revision
+
+| Concept | Key Point |
+|---------|-----------|
+| `grep` | Searches lines matching text or regex (`-i`, `-v`, `-E`, `-r`, `-n`) |
+| `sed` | Replaces or deletes text streams (`s/old/new/g`, `-i.bak`) |
+| `awk` | Splits lines into columns (`$1`, `$NF`, `-F:`) and aggregates data |
+| `cut` | Slices columns by fixed delimiter (`-d`) and field (`-f`) |
+| `sort` & `uniq` | Always `sort` before `uniq -c` to count unique values |
+| `wc` | Counts lines (`-l`), words (`-w`), and bytes (`-c`) |
+| `xargs` | Passes piped input safely as command arguments (`-0`, `-I {}`) |
+
+**Must-remember commands:**
 ```bash
-# 1. Extract Instance ID and Private IP from AWS CLI text output, sorted by IP
-aws ec2 describe-instances \
-  --filters "Name=instance-state-name,Values=running" \
-  --query "Reservations[].Instances[].[InstanceId,PrivateIpAddress]" \
-  --output text | sort -k 2 | tee running_ec2_ips.txt
-
-# 2. Count how many running instances were found
-wc -l running_ec2_ips.txt
-
-# 3. Compare local Nginx config against golden template before reloading
-diff -u golden-nginx.conf /etc/nginx/nginx.conf
+grep -in "error" app.log                              # Case-insensitive search with line numbers
+sed -i.bak 's/old/new/g' app.conf                     # In-place replace with backup
+awk '{print $1}' access.log | sort | uniq -c | sort -rn   # Top occurrences by first column
+grep -vE '^(#|$)' app.conf | cut -d'=' -f1            # List active config keys without comments
+find . -name "*.log" -print0 | xargs -0 wc -l         # Safely count lines across matched files
 ```
 
-**Why it matters:** Combining `aws --output text` with `sort`, `tee`, `wc`, and `diff` lets you audit cloud inventory and verify configuration changes before pushing them to production.
-
 ---
-
-## Troubleshooting
-
-| Symptom / Error | Cause | How to Investigate & Fix Safely |
-| :--- | :--- | :--- |
-| **`uniq -c` shows duplicates separately** | `uniq` only merges **adjacent** identical lines. | Always pipe through `sort` first: `sort file.txt \| uniq -c`. |
-| **`sort` puts `10` before `2`** | Default `sort` is alphabetical (lexicographical), not numeric. | Add `-n` for numbers (`sort -n`) or `-h` for `K/M/G` sizes (`sort -h`). |
-| **`sudo cmd > /etc/file` fails with `Permission denied`** | Shell redirection (`>`) runs as your normal user, not `sudo`. | Use `tee`: `echo "setting=1" \| sudo tee -a /etc/file >/dev/null`. |
-| **`xargs` breaks on filenames with spaces** | By default `xargs` splits on any whitespace or newline. | Pair `find ... -print0` with `xargs -0`. |
-| **`cut` outputs wrong columns on `ps` or logs** | `cut` treats consecutive spaces as empty columns. | Switch to `awk '{print $2}'`, which handles multi-space delimiters automatically. |
-| **`sed -i` works on Linux but fails or behaves weirdly on scripts** | Mistyped delimiter `/` when text contains file paths (e.g., `/var/www`). | Use an alternate delimiter like `\|` or `#`: `sed 's#/var/www#/srv/www#g'`. |
-
----
-
-## Best Practices
-
-1. **Always preview before modifying (`sed` / `xargs`)**: Run `sed 's/old/new/' file` without `-i` first, and use `xargs -p` or `echo` before running `rm` or `kill` via `xargs`.
-2. **Create backups on in-place edits**: Use `sed -i.bak` so you can roll back immediately with `mv file.bak file` or inspect changes with `diff -u file.bak file`.
-3. **Never write filtered output back to the same input file with `>`**: Running `grep "ok" app.log > app.log` empties `app.log` before `grep` reads it. Write to a new file or a temporary file first.
-4. **Filter early in the pipeline**: Put `grep` at the beginning of a pipeline so expensive commands like `sort` process far fewer lines.
-5. **Security considerations**:
-   - Never pass untrusted user input or filenames into `xargs` without `-0` (prevents command/argument injection).
-   - Never expose sensitive logs (which may contain tokens, passwords, or PII) into world-readable temp files in `/tmp`; restrict permissions (`umask 077` or `chmod 600`) if saving excerpts.
-   - Avoid running `sed -i` directly on live `/etc/` configs without testing syntax first (`nginx -t`, `sshd -t`).
-
----
-
-## Interview Preparation
-
-### Q1. Why do we almost always run `sort` before `uniq`?
-**Answer:** Because `uniq` only compares **adjacent** lines. If identical lines appear in different parts of a file, `uniq` will not collapse or count them together unless `sort` groups identical lines next to each other first.
-
-### Q2. When would you choose `awk` over `cut`?
-**Answer:** Use `cut` for clean, single-character delimiters like CSVs or `/etc/passwd` (`:`). Use `awk` when columns are separated by variable numbers of spaces/tabs (like `ps aux` or log files), when you need to filter by numeric conditions (`$9 >= 500`), or when you want to reorder output columns.
-
-### Q3. How do you append text to a root-owned file like `/etc/hosts` using `sudo` without switching to a root shell?
-**Answer:** Using `tee -a` with `sudo`:
-```bash
-echo "127.0.0.1 myapp.local" | sudo tee -a /etc/hosts
-```
-A standard `sudo echo ... >> /etc/hosts` fails because the shell opens `/etc/hosts` for redirection *before* `sudo` elevates privileges.
-
-### Q4. *(Scenario)* An EC2 instance's `/var` partition hit 100% disk usage, and an application log file has millions of lines. How do you find out which error message is spamming the log without crashing the server?
-**Answer:** Stream-process the log without loading it into an editor:
-```bash
-sudo grep -i "error" /var/log/app/app.log | awk -F':' '{print $NF}' | sort | uniq -c | sort -nr | head -n 10
-```
-Wait-free tools like `grep`, `awk`, `sort`, and `uniq` read line by line with minimal memory. Once the root cause is captured, inspect disk usage (`du -sh /var/log/* | sort -hr`) and configure `logrotate` rather than blindly deleting an open log file (since deleting an open file does not free disk space until the process restarts or reloads).
-
-### Q5. *(Scenario)* You need to find all `.tmp` files modified over 30 days ago in `/data` and delete them safely, even if folder or file names contain spaces. How do you do it?
-**Answer:** Use null-delimited output with `find` and `xargs`:
-```bash
-# Preview first
-find /data -type f -name "*.tmp" -mtime +30 -print0 | xargs -0 ls -lh
-
-# Delete safely once verified
-find /data -type f -name "*.tmp" -mtime +30 -print0 | xargs -0 rm -f
-```
-Using `-print0` and `-0` separates paths with a null byte (`\0`) instead of spaces or newlines, preventing broken paths or unintended file deletions.
-
----
-
-## Quick Revision
-
-### Key Takeaways
-
-- Linux text tools read line-by-line streams, making them safe and fast for multi-gigabyte logs.
-- Use `|` to chain small single-purpose tools into powerful one-liners.
-- Always `sort` before `uniq`; always use `-n` or `-h` when sorting numbers or file sizes.
-- Preview changes with `diff -u` or non-`-i` `sed` before touching production files.
-- Always pair `find -print0` with `xargs -0` for safe filename handling.
-
-### Essential Commands Cheat Sheet
-
-| Command | Common Usage | What It Does |
-| :--- | :--- | :--- |
-| `grep` | `grep -in "error" app.log` | Case-insensitive search with line numbers |
-| `sed` | `sed -i.bak 's/old/new/g' file` | Find & replace in-place with `.bak` backup |
-| `awk` | `awk '$9 == 500 {print $1, $7}' access.log` | Filter by column value and print selected fields |
-| `cut` | `cut -d':' -f1,3 /etc/passwd` | Extract fields 1 and 3 using `:` delimiter |
-| `sort` | `sort -nr` / `sort -hr` | Sort numbers or human sizes (`K/M/G`) descending |
-| `uniq` | `sort file \| uniq -c` | Count occurrences of each unique line |
-| `wc` | `wc -l file.log` | Count total number of lines |
-| `tr` | `tr 'a-z' 'A-Z'` / `tr -s ' '` | Translate characters or squeeze repeated spaces |
-| `diff` | `diff -u old.conf new.conf` | Show unified line-by-line differences |
-| `tee` | `cmd \| sudo tee -a /etc/file` | Print output and append to a root-owned file |
-| `xargs` | `find . -print0 \| xargs -0 rm` | Safely pass piped items as command arguments |
+*Topic 16 of 20 | Linux Fundamentals for DevOps*

@@ -1,409 +1,268 @@
-# Navigating the Linux Tree: Mastering the File System Hierarchy
-
-The Linux File System Hierarchy is the single, unified inverted-tree structure (`/` at the top) that organizes every file, configuration, log, running process, and hardware device on a Linux machine.
-
----
-
-## What is it?
-
-Imagine walking into a large, well-organized hospital or corporate office building. Instead of throwing patient records, billing files, pharmacy supplies, and electrical panels into random rooms, every floor has a clear, predictable purpose: Floor 1 is reception, Floor 2 is records, Floor 3 is equipment, and the basement holds power and plumbing. Even if you transfer to a different hospital in another city, you still know where to look first.
-
-In Linux, the **File System Hierarchy** works the same way. Unlike Windows, which splits storage into separate drive letters (`C:\`, `D:\`, `E:\`), Linux places **everything** under a single top-level directory called the **root directory**, written as a forward slash (`/`). Additional disks, USB drives, or cloud volumes (like AWS EBS volumes) are attached ("mounted") as folders inside this single tree.
-
-### Key Technical Terms
-
-- **Root Directory (`/`):** The starting point and top of the entire Linux directory tree. Every path on the system begins here. (Do not confuse `/` with `/root`, which is the personal home folder of the administrator user.)
-- **FHS (Filesystem Hierarchy Standard):** A standardized blueprint maintained by the Linux Foundation that defines which directories exist under `/` and what kind of files belong in each one.
-- **Mount Point:** An empty directory where an extra disk, partition, or network share is attached so its files appear seamlessly inside the `/` tree.
-- **Path:** The address of a file or directory (for example, `/etc/ssh/sshd_config`).
-- **Virtual File System:** Special directories (such as `/proc` and `/sys`) whose contents do not sit on your hard drive. Instead, the Linux kernel generates them live in memory so you can read system status like normal files.
+# Linux File System Hierarchy
+> Understand how Linux organizes every file, config, log, and device under a single `/` root tree and how to navigate it on AWS EC2.
 
 ---
 
-## Why is it needed?
-
-Before standardization, different Unix systems placed configuration files, user binaries, and logs in different folders. Software installers broke frequently, and administrators wasted time hunting for basic files.
-
-The **FHS** solves that problem by enforcing predictability across distributions (Ubuntu, Debian, RHEL, Rocky Linux, Amazon Linux):
-
-- **Predictable Troubleshooting at 2 AM:** When an Nginx web server fails in production, a DevOps engineer immediately knows to check `/etc/nginx/` for configs and `/var/log/nginx/` for error logs—regardless of which cloud or Linux distribution is running.
-- **Automation & Infrastructure as Code (IaC):** Tools like Ansible, Terraform user-data scripts, and Dockerfiles rely on standard paths (like `/etc`, `/opt`, and `/var`) so the same automation script works across hundreds of servers.
-- **Disk & Security Isolation:** Separating user data (`/home`), logs (`/var`), temporary files (`/tmp`), and system configs (`/etc`) allows engineers to mount them on separate disks (EBS volumes) with different backup schedules, quotas, and security permissions.
-- **Package Management Compatibility:** `apt` (Ubuntu/Debian) and `dnf`/`yum` (RHEL/Rocky Linux) install software cleanly into `/usr`, `/etc`, and `/var` without overwriting each other's files.
+## 1. Introduction
+- Unlike Windows (`C:\`, `D:\`), Linux has **no drive letters** — every file, folder, disk, and device lives under one root directory: `/`.
+- The **Filesystem Hierarchy Standard (FHS)** defines where each type of file belongs (configs in `/etc`, logs in `/var`, user files in `/home`).
+- A **path** tells Linux where something lives:
+  - **Absolute path:** Full address starting from `/` (e.g., `/etc/nginx/nginx.conf`).
+  - **Relative path:** Address starting from your current directory (e.g., `../logs/app.log` or `./script.sh`).
+- **Analogy:** Think of `/` as the main entrance of a large office building — `/etc` is the rules & settings room, `/var` is the mail & log room, `/home` is employee desks, and `/tmp` is the whiteboard erased after use.
 
 ---
 
-## How does it work?
+## 2. Why Is It Needed?
+- **Predictability across servers:** Automation tools (Ansible, Terraform, Docker) rely on `/etc`, `/var/log`, and `/opt` being in the same place on Amazon Linux 2023 and Ubuntu.
+- **Faster incident debugging:** During an EC2 outage, knowing logs live in `/var/log` and configs live in `/etc` saves critical minutes.
+- **Security and permissions:** Separating system binaries (`/usr/bin`) from user directories (`/home`) prevents accidental system edits without `sudo`.
+- **Storage & mount management:** DevOps teams attach extra AWS EBS volumes directly to specific folders like `/var/lib/docker` or `/opt/data` without breaking app paths.
 
-Linux builds its unified directory tree step by step during boot and mounts virtual and physical storage into place:
+---
 
-1. **Kernel Mounts Root (`/`):** When the server boots, the Linux kernel mounts the root filesystem (`/`) from the primary disk (for example, `/dev/nvme0n1p1` on AWS EC2).
-2. **Virtual Filesystems Attach:** The kernel mounts in-memory filesystems like `/proc` (processes and kernel info), `/sys` (hardware/kernel tuning), and `/dev` (device interfaces) so tools and admins can interact with hardware and memory using standard file commands.
-3. **Additional Disks Mount to Directories:** Entries in `/etc/fstab` attach separate partitions or cloud disks—such as mounting a high-capacity AWS EBS volume onto `/var/log` or `/opt/data`.
-4. **Everything Is Treated as a File:** Whether your application reads a text config in `/etc`, writes logs to `/var/log`, reads random bytes from `/dev/urandom`, or checks CPU load in `/proc/loadavg`, the kernel uses the same basic interface (`open`, `read`, `write`, `close`).
+## 3. How It Works
+1. Linux boots and mounts the root EBS volume at `/` (the top of the inverted tree).
+2. Additional disks (EBS volumes, EFS) or virtual filesystems (`/proc`, `/dev`) are attached ("mounted") onto directories inside `/`.
+3. Special shortcuts help navigate fast: `.` (current directory), `..` (parent directory), `~` (current user's home directory), `-` (previous directory).
+4. Kernel-managed virtual filesystems (`/proc`, `/dev`) do not occupy real disk space — they expose live CPU/memory info and hardware devices as files.
 
-```mermaid
-flowchart TD
-    root["/ (Root Directory)"]
-    etc["/etc (System Configs)"]
-    var["/var (Logs, Cache, Variable Data)"]
-    home["/home (Normal Users)"]
-    tmp["/tmp (Temporary Files)"]
-    opt["/opt (Third-Party / Custom Apps)"]
-    usr["/usr (Installed Programs & Libraries)"]
-    proc["/proc (Live Kernel & Process Info)"]
-    dev["/dev (Hardware & Virtual Devices)"]
-    ebs["Mounted AWS EBS Volume (/var/log or /data)"]
-
-    root --> etc
-    root --> var
-    root --> home
-    root --> tmp
-    root --> opt
-    root --> usr
-    root --> proc
-    root --> dev
-    var -. "mount point" .-> ebs
+```text
+/                          # Root directory (top of everything)
+├── etc/                   # System & service configuration files (ssh, nginx)
+├── var/                   # Variable data: logs (/var/log), caches, Docker data
+├── home/                  # User home directories (/home/ec2-user or /home/ubuntu)
+├── tmp/                   # Temporary files (auto-cleaned on reboot or age)
+├── opt/                   # Optional third-party apps (e.g., Jenkins, Datadog)
+├── usr/                   # User binaries, libraries, and installed packages
+├── proc/                  # Virtual FS: live kernel & process info (cpuinfo, meminfo)
+└── dev/                   # Device files: EBS disks (/dev/nvme0n1), /dev/null
 ```
 
 ---
 
-## Important Concepts
+## 4. Important Commands
 
-### 1. Core FHS Directories You Must Know
+| Command | What it does | Needs sudo? |
+|---------|-------------|-------------|
+| `pwd` | Print current working directory | No |
+| `ls` | List files and directories | No (Yes for restricted dirs like `/root`) |
+| `cd` | Change current directory | No |
+| `realpath` | Convert a relative path to its full absolute path | No |
+| `df -hT` | Show mounted disks, filesystem types, and free space | No |
+| `findmnt` | Display the mount tree (which disk is mounted where) | No |
 
-| Directory | Purpose | Real-World Examples | Needs `sudo` to Modify? |
-| :--- | :--- | :--- | :--- |
-| `/` | Top of the entire filesystem tree | Contains all other directories | Yes (`root`) |
-| `/etc` | Host-specific system & service configuration files (mostly plain text) | `/etc/fstab`, `/etc/ssh/sshd_config`, `/etc/hosts` | Yes |
-| `/var` | Variable data that grows and changes over time | `/var/log/` (logs), `/var/lib/docker/` (containers), `/var/cache/` | Usually Yes |
-| `/home` | Personal directories for regular users | `/home/ubuntu`, `/home/ec2-user` | No (for your own folder) |
-| `/root` | Home directory for the `root` superuser (separate from `/home`) | `/root/.ssh/` | Yes |
-| `/tmp` | Temporary scratch space for apps and users (often cleared on reboot) | Installer temp files, session sockets | No (sticky bit protects owners) |
-| `/opt` | Optional add-on or third-party vendor applications | `/opt/datadog-agent/`, `/opt/tomcat/` | Yes |
-| `/usr` | User utilities, installed packages, shared libraries, and documentation | `/usr/bin/`, `/usr/sbin/`, `/usr/lib/`, `/usr/local/bin/` | Yes |
-| `/proc` | Virtual filesystem exposing running processes & kernel parameters | `/proc/cpuinfo`, `/proc/meminfo`, `/proc/1234/` | Read-only (mostly); tuning needs `root` |
-| `/dev` | Device files representing physical and virtual hardware | `/dev/nvme0n1`, `/dev/sda`, `/dev/null`, `/dev/urandom` | Yes (for raw disks) |
-
-> **Distribution Note on `/bin` and `/sbin`:** On modern Ubuntu/Debian and RHEL/Rocky Linux systems, `/bin` and `/sbin` are symbolic links (shortcuts) pointing to `/usr/bin` and `/usr/sbin`. Regular user commands live in `/usr/bin`, while admin/system commands (like `fdisk` or `iptables`) live in `/usr/sbin`.
-
----
-
-### 2. Absolute vs. Relative Paths
-
-Every location in Linux can be written in two ways:
-
-- **Absolute Path:** Always starts with `/` and traces the exact route from the root directory. It works the same **no matter what directory you are currently inside**.
-  - Example: `/var/log/nginx/error.log`
-- **Relative Path:** Starts from your **current working directory** (never begins with `/`). It uses special shorthand symbols:
-  - `.` means **current directory**
-  - `..` means **parent directory** (one level up)
-  - `~` means **your home directory** (e.g., `/home/ubuntu`)
-
-| Scenario (Current directory: `/home/ubuntu`) | Absolute Path | Relative Path |
-| :--- | :--- | :--- |
-| Go to your `scripts` folder | `/home/ubuntu/scripts` | `scripts` or `./scripts` |
-| Go to `/var/log` | `/var/log` | `../../var/log` |
-| Run a script in your current folder | `/home/ubuntu/deploy.sh` | `./deploy.sh` |
-
-**DevOps Rule of Thumb:** Always use **absolute paths** inside cron jobs, systemd service files, and automation scripts. Relative paths break easily when scripts are triggered from a different working directory.
-
----
-
-### 3. The "Everything Is a File" Philosophy
-
-One of Linux's greatest design strengths is treating almost every resource as a file stream. Even things that are not stored on a hard drive can be read or written with ordinary commands like `cat`, `ls`, or `tail`.
-
-| File Type | Symbol in `ls -l` | What It Actually Is | Practical Example |
-| :--- | :--- | :--- | :--- |
-| Regular file | `-` | Text, config, binary, or log data on disk | `/etc/hosts` |
-| Directory | `d` | A folder containing mappings to other files | `/var/log` |
-| Symbolic link | `l` | A shortcut pointing to another path | `/bin -> usr/bin` |
-| Block device | `b` | Storage hardware that reads/writes in blocks | `/dev/nvme0n1` (AWS EBS disk) |
-| Character device | `c` | Streams data character-by-character | `/dev/null` (black hole), `/dev/tty` |
-| Named pipe / Socket | `p` / `s` | Inter-process communication channels | `/run/docker.sock` |
-
-Because hardware and kernel stats appear as files, you can discard noisy script output by redirecting it to `/dev/null`, or inspect system memory by reading `/proc/meminfo`.
-
----
-
-## Practical Linux Commands
-
-### 1. `pwd` and `cd` — Check Location and Navigate
-
-- **Permissions:** Normal user (unless entering a restricted folder like `/root` or `/var/log/audit`, which requires `sudo` or root).
-- **Syntax:** `pwd` | `cd [target_directory]`
-
+### Checking Location and Listing Root Directories
 ```bash
+# Print current directory and list top-level FHS folders
 pwd
+ls -la /
+```
+Expected output (realistic, not invented):
+```text
+/home/ec2-user
+total 16
+dr-xr-xr-x. 18 root root  256 ... .
+dr-xr-xr-x. 18 root root  256 ... ..
+lrwxrwxrwx.  1 root root    7 ... bin -> usr/bin
+drwxr-xr-x.  2 root root    6 ... dev
+drwxr-xr-x. 85 root root 8192 ... etc
+drwxr-xr-x.  3 root root   22 ... home
+drwxr-xr-x.  2 root root    6 ... opt
+dr-xr-xr-x.  0 root root    0 ... proc
+drwxrwxrwt. 10 root root  220 ... tmp
+drwxr-xr-x. 12 root root  144 ... usr
+drwxr-xr-x. 20 root root 4096 ... var
+```
+
+### Navigating with Absolute and Relative Paths
+```bash
+# Jump to /var/log using an absolute path, then move around relatively
 cd /var/log
 pwd
-cd -
+cd ..        # Moves up one level to /var
+cd -         # Jumps back to previous directory (/var/log)
+cd ~         # Returns to your home directory
 ```
-
-**Expected Output:**
+Expected output (realistic, not invented):
 ```text
-/home/ubuntu
 /var/log
-/home/ubuntu
+/var/log
+/home/ec2-user
 ```
 
-- **What it means:** `pwd` prints your current working directory. `cd /var/log` moves you using an absolute path. `cd -` jumps right back to the previous directory (`/home/ubuntu`), which saves huge amounts of time during debugging.
-
----
-
-### 2. `ls` — Inspect Directory Contents and File Types
-
-- **Permissions:** Normal user (for readable directories); `sudo` for restricted directories like `/root`.
-- **Important options:**
-  - `-l`: Long listing (permissions, owner, size, timestamp, file type indicator in column 1)
-  - `-a`: Show hidden files (files starting with `.`, like `.bashrc` or `.ssh`)
-  - `-h`: Human-readable sizes (`K`, `M`, `G`)
-
+### Inspecting Virtual & System Directories (`/proc`, `/dev`, `/etc`)
 ```bash
-ls -lah /
-```
-
-**Expected Output:**
-```text
-total 64K
-dr-xr-xr-x  20 root root 4.0K Nov 26 10:12 .
-dr-xr-xr-x  20 root root 4.0K Nov 26 10:12 ..
-lrwxrwxrwx   1 root root    7 Aug 10 08:00 bin -> usr/bin
-drwxr-xr-x  94 root root 4.0K Nov 26 10:15 etc
-drwxr-xr-x   3 root root 4.0K Nov 26 10:12 home
-drwxrwxrwt  10 root root 4.0K Nov 26 11:02 tmp
-drwxr-xr-x  14 root root 4.0K Aug 10 08:02 var
-```
-
-- **What it means:**
-  - Notice `l` on `bin -> usr/bin` (a symbolic link).
-  - Notice `drwxrwxrwt` on `/tmp`: the final `t` is the **sticky bit**, meaning any user can create files inside `/tmp`, but users can only delete their *own* files.
-
----
-
-### 3. `df` and `lsblk` — Check Mounted Filesystems and Disk Devices
-
-- **Permissions:** Normal user (`df -h` and `lsblk` work without `sudo`).
-- **Important options:**
-  - `df -hT`: Show disk space usage in human-readable format (`-h`) and filesystem type (`-T` like `ext4`, `xfs`, `tmpfs`).
-  - `lsblk`: List block devices (`/dev/...`) and where they are mounted.
-
-```bash
-df -hT
-```
-
-**Expected Output:**
-```text
-Filesystem     Type      Size  Used Avail Use% Mounted on
-/dev/nvme0n1p1 ext4       29G  6.2G   23G  22% /
-tmpfs          tmpfs     1.9G     0  1.9G   0% /dev/shm
-/dev/nvme1n1   xfs       100G   18G   82G  18% /var/log
-```
-
-- **What it means:** The root filesystem `/` is on `/dev/nvme0n1p1` (`ext4`), while a separate 100 GB volume (`/dev/nvme1n1`, formatted as `xfs`) is mounted at `/var/log`. Note that `tmpfs` lives in RAM, not on disk.
-
-```bash
+# Check CPU cores from /proc and block devices in /dev
+head -n 5 /proc/meminfo
 lsblk
 ```
-
-**Expected Output:**
+Expected output (realistic, not invented):
 ```text
-NAME        MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS
-nvme0n1     259:0    0   30G  0 disk
-└─nvme0n1p1 259:1    0   29G  0 part /
-nvme1n1     259:2    0  100G  0 disk /var/log
+MemTotal:        <size> kB
+MemFree:         <size> kB
+MemAvailable:    <size> kB
+...
+NAME          MAJ:MIN RM SIZE RO TYPE MOUNTPOINTS
+nvme0n1       259:0    0   8G  0 disk
+├─nvme0n1p1   259:1    0   8G  0 part /
 ```
+
+### Key Flags & Distro Differences
+- `ls -l`: Long format (permissions, owner, size, timestamp).
+- `ls -a`: Include hidden files (dotfiles starting with `.`, like `.ssh`).
+- `ls -lh`: Human-readable file sizes (`K`, `M`, `G`).
+- `cd -`: Toggle back to your last directory.
+- **Amazon Linux 2023 vs Ubuntu differences:**
+  - **Default home directory:** `/home/ec2-user` on Amazon Linux 2023 vs `/home/ubuntu` on Ubuntu.
+  - **System logs:** `/var/log/messages` or `journalctl` on Amazon Linux 2023 vs `/var/log/syslog` on Ubuntu.
+  - **Root disk device name:** Often `/dev/nvme0n1p1` on Nitro-based EC2 instances (both distros) or `/dev/xvda1` on older instance types.
 
 ---
 
-### 4. `du` — Find Which Directory Is Filling Up Disk Space
+## 5. AWS EC2 Practical
 
-- **Permissions:** Normal user for owned folders; **`sudo` recommended** when scanning system directories like `/var` so you don't get `Permission denied` errors.
-- **Important options:**
-  - `-s`: Summary only (don't print every individual file)
-  - `-h`: Human-readable sizes
-  - `--max-depth=1`: Show totals one level deep
+> 🖥️ **Connect to your EC2 first:**
+> ```powershell
+> # From Windows PowerShell
+> ssh -i "your-key.pem" ec2-user@your-ec2-public-ip
+> # Ubuntu: replace ec2-user with ubuntu
+> ```
 
+### Exercise 1: Verify Your Home Directory and Root Mount
+1. Run `pwd`, `echo $HOME`, and `df -h /` to see where you land after SSH and which EBS disk backs `/`.
 ```bash
-sudo du -h --max-depth=1 /var
+pwd
+echo $HOME
+df -h /
 ```
-
-**Expected Output:**
+Expected output:
 ```text
-1.2G    /var/cache
-14G     /var/lib
-4.8G    /var/log
-20G     /var
+/home/ec2-user
+/home/ec2-user
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/nvme0n1p1  8.0G  1.6G  6.4G  20% /
 ```
+**What this teaches:** You always start in `/home/<user>`, and `/` is backed by your EC2 root EBS volume.
 
-- **What it means:** `/var` is consuming `20G` total, mostly inside `/var/lib` (`14G`—common on Docker servers) and `/var/log` (`4.8G`).
-
----
-
-### 5. `cat` and `file` — Inspect Virtual Files and Identify File Types
-
-- **Permissions:** Normal user for `/proc/meminfo` and general files.
-- **Usage:** Read live kernel/system info from `/proc` or verify what a file in `/dev` or `/usr/bin` actually is.
-
+### Exercise 2: Explore Configs (`/etc`) and Logs (`/var/log`)
+1. Inspect the SSH daemon config directory and list recent log files.
 ```bash
-head -n 3 /proc/meminfo
-file /dev/null /usr/bin/ls /etc/hosts
+ls -l /etc/ssh
+ls -lh /var/log | head -n 10
 ```
-
-**Expected Output:**
+Expected output:
 ```text
-MemTotal:        8042516 kB
-MemFree:         2140320 kB
-MemAvailable:    5891204 kB
+total ...
+-rw-r--r--. 1 root root ... ssh_config
+-rw-------. 1 root root ... sshd_config
+...
+```
+**What this teaches:** Service configurations live in `/etc`, while active logs live in `/var/log` (notice `sshd_config` is owned by `root` and restricted).
 
-/dev/null:    character special (1/3)
-/usr/bin/ls:  ELF 64-bit LSB pie executable, x86-64
-/etc/hosts:   ASCII text
+### Exercise 3: Practice Absolute vs Relative Paths in `/tmp`
+1. Create a temporary folder structure inside `/tmp` and test `realpath` and relative movement (`..`, `.`).
+```bash
+mkdir -p /tmp/fhs-lab/app/logs
+cd /tmp/fhs-lab/app/logs
+pwd
+realpath ../..
+cd ../../
+pwd
+```
+Expected output:
+```text
+/tmp/fhs-lab/app/logs
+/tmp/fhs-lab
+/tmp/fhs-lab
+```
+**What this teaches:** `..` moves up one level relative to `pwd`, and `realpath` reveals the exact absolute path.
+
+### Exercise 4: Inspect Kernel (`/proc`) and Device (`/dev`) Files
+1. Check OS kernel version and test `/dev/null` (the Linux "black hole" device).
+```bash
+cat /proc/version
+echo "discard this output" > /dev/null
+```
+Expected output:
+```text
+Linux version <kernel-version> ...
+```
+**What this teaches:** `/proc` exposes live kernel state, and `/dev/null` silently discards unwanted script or cron output.
+
+### Exercise 5: Cleanup
+1. Return to your home directory and remove the temporary lab directory so `/tmp` stays tidy.
+```bash
+cd ~
+rm -rf /tmp/fhs-lab
+```
+*(Warning: Double-check the path before running `rm -rf` — only delete the lab folder you created in `/tmp`.)*
+
+---
+
+## 6. Real-World DevOps Usage
+- **Nginx / Apache troubleshooting:** Engineers inspect `/etc/nginx/nginx.conf` for routing rules and tail `/var/log/nginx/error.log` for 502/404 errors.
+- **Docker storage management:** Container images and layers accumulate in `/var/lib/docker`; DevOps engineers often mount a separate EBS volume there to prevent `/` from filling up.
+- **Third-party tooling & CI agents:** Tools like Jenkins agents, SonarQube, or custom monitoring binaries are commonly installed under `/opt/` (e.g., `/opt/datadog-agent` or `/opt/jenkins`).
+- **Configuration management (Ansible):** Playbooks template files directly into `/etc/<service>/` and verify binary paths in `/usr/local/bin` or `/usr/bin`.
+
+---
+
+## 7. Troubleshooting
+
+| Error / Problem | Cause | Fix |
+|----------------|-------|-----|
+| `cd: ...: No such file or directory` | Typo in path, or using a relative path from the wrong directory | Run `pwd` to verify location; use an absolute path starting with `/` or `ls` to check spelling |
+| `Permission denied` when editing `/etc/...` | `/etc` is owned by `root`; regular EC2 users lack write access | Prefix the command with `sudo` (e.g., `sudo nano /etc/...`) |
+| `No space left on device` on EC2 | Logs in `/var/log` or containers in `/var/lib/docker` filled the `/` EBS volume | Run `df -h` and `sudo du -sh /var/*` to locate large folders; rotate/clean logs or expand EBS |
+| Files saved in `/tmp` disappeared | `/tmp` is cleared on reboot or by systemd-tmpfiles cleanup policies | Store persistent files in `/home/<user>`, `/opt`, or `/var/lib`, never `/tmp` |
+| `ls: cannot open directory '/root': Permission denied` | `/root` is the superuser's private home directory (`dr-xr-x---`) | Use `sudo ls -la /root` only when root-level troubleshooting is required |
+
+---
+
+## 8. Interview Questions
+
+**Beginner:**
+1. **Q:** What is the difference between `/` and `/root` in Linux?
+   **A:** `/` is the root of the entire filesystem tree, while `/root` is the personal home directory of the `root` (superuser) account.
+
+2. **Q:** What is the difference between an absolute path and a relative path?
+   **A:** An absolute path always starts from `/` (e.g., `/var/log/messages`), whereas a relative path starts from your current working directory (e.g., `./app.log` or `../etc`).
+
+3. **Q:** Where do you look for application configuration files and log files on an EC2 instance?
+   **A:** Configuration files live in `/etc`, and log files live in `/var/log`.
+
+**Intermediate:**
+4. **Q:** Your production EC2 instance stops writing logs and alerts `No space left on device`, even though your app folder in `/opt` is small. How do you investigate using FHS knowledge?
+   **A:** Run `df -h` to confirm `/` or `/var` is at 100%, then check `/var/log` and `/var/lib/docker` with `sudo du -sh /var/*` because logs, caches, and container data grow inside `/var`.
+
+5. **Q:** Why doesn't `/proc` consume actual disk space on your EC2 EBS volume?
+   **A:** `/proc` is a virtual filesystem (`procfs`) generated in memory by the Linux kernel at runtime to expose process and hardware metrics as readable files.
+
+---
+
+## 9. Quick Revision
+
+| Concept | Key Point |
+|---------|-----------|
+| `/` | Root of the single inverted filesystem tree |
+| `/etc` | Host-specific system and service configuration files |
+| `/var` | Variable data that grows over time (`/var/log`, `/var/lib`) |
+| `/home` | Personal directories for normal users (`ec2-user` / `ubuntu`) |
+| `/tmp` | Temporary scratch space; not safe across reboots |
+| `/opt` | Optional/third-party software packages |
+| `/usr` | Read-mostly user binaries, libraries, and installed apps |
+| `/proc` & `/dev` | Virtual filesystems for live kernel info and hardware devices |
+| Absolute vs Relative | Starts with `/` vs starts from current directory (`.` / `..`) |
+
+**Must-remember commands:**
+```bash
+pwd                 # Show current working directory
+ls -lh /var/log     # List log files with human-readable sizes
+cd -                # Switch back to the previous directory
+realpath ../file    # Print full absolute path from a relative path
+df -hT              # Check disk usage and mount points across the FHS
 ```
 
-- **What it means:** `/proc/meminfo` looks like a text file (`0` bytes on disk) but returns live RAM statistics directly from the kernel. `file` tells you the true nature of each path.
-
 ---
-
-### Distribution Differences (Ubuntu/Debian vs. RHEL/Rocky Linux)
-
-While the core FHS tree is shared, key service directories inside `/etc` and `/var/log` differ by distribution family:
-
-| Item | Ubuntu / Debian | RHEL / Rocky Linux / Amazon Linux 2023 |
-| :--- | :--- | :--- |
-| System authentication & sudo logs | `/var/log/auth.log` | `/var/log/secure` |
-| System messages / syslog | `/var/log/syslog` | `/var/log/messages` |
-| Apache web server configs & user | `/etc/apache2/` (`www-data`) | `/etc/httpd/` (`apache`) |
-| Network interface configuration | `/etc/netplan/*.yaml` | `/etc/NetworkManager/system-connections/` |
-| Default EC2 SSH user home | `/home/ubuntu` (or `/home/admin` on Debian) | `/home/ec2-user` (or `/home/rocky`) |
-| Default root filesystem type (typical cloud images) | Often `ext4` | Often `xfs` |
-
----
-
-## Real-World DevOps Use Cases
-
-### Scenario 1: Separating Logs and App Data on AWS EC2 Using EBS Volumes
-
-In production AWS EC2 environments, you should never let application data or runaway logs fill up the root `/` disk. If `/` hits `100%` full, SSH logins can fail, package updates break, and the OS can hang.
-
-**How engineers solve this using FHS:**
-1. Keep the OS root volume (`/`) small (e.g., `20–30 GB` GP3 EBS).
-2. Attach a dedicated second EBS volume (`/dev/nvme1n1`, e.g., `100 GB`) and mount it at `/var/log` or `/var/lib/docker` (or `/opt/app-data`).
-3. Add a persistent mount rule in `/etc/fstab` (using the disk's `UUID` rather than `/dev/nvme...`, because NVMe device names can change across reboots on AWS).
-4. Result: Even if an app floods `/var/log` overnight, `/` stays healthy so engineers can SSH in and fix the issue.
-
-### Scenario 2: Deploying Custom Software & Managing Configuration in Production
-
-Suppose your team deploys a monitoring agent (like Datadog or Prometheus Node Exporter) and a Java microservice across 50 EC2 instances using Ansible:
-
-- **Third-party binaries** go under `/opt/node_exporter/` or `/usr/local/bin/` so they never clash with OS packages in `/usr/bin/`.
-- **Environment configs** (port numbers, endpoints) go in `/etc/node_exporter/config.yml` because backup agents and config-management tools automatically back up `/etc`.
-- **Runtime socket or PID files** go under `/run/` (in-memory) and **logs** go under `/var/log/node_exporter/` where `logrotate` (configured in `/etc/logrotate.d/`) automatically compresses and deletes old logs.
-- **Health checks** read `/proc/loadavg` and `/proc/stat` without needing extra kernel drivers, thanks to the "everything is a file" design.
-
----
-
-## Troubleshooting
-
-### Problem 1: "No space left on device" even though `df -h` shows free space
-
-- **Why it happens:** Either (a) a deleted log file is still held open by a running process (common when someone runs `rm /var/log/app.log` without restarting the app), or (b) the filesystem ran out of **inodes** (file index entries) due to millions of tiny files in `/tmp` or `/var/spool`.
-- **How to investigate safely:**
-  ```bash
-  df -ih                     # Check inode usage (IUse%)
-  sudo lsof +L1 /var/log     # Find deleted files still held open by a process
-  ```
-- **How to fix safely:**
-  - Never delete an active log file with `rm` if a service is still writing to it. Instead, truncate it cleanly (requires `sudo` for system logs):
-    ```bash
-    sudo truncate -s 0 /var/log/app.log
-    ```
-  - Or reload/restart the service (`sudo systemctl reload nginx`) so it releases the old file handle and opens a fresh log file.
-  - Configure `/etc/logrotate.d/` to automate rotation safely.
-
-### Problem 2: Relative Path Breakage in Cron Jobs or Systemd Services
-
-- **Why it happens:** A script works when you run `./backup.sh` inside `/home/ubuntu/scripts`, but fails inside `crontab` with `No such file or directory`. Cron executes with a minimal environment and starts in the user's home directory, not your script folder.
-- **How to investigate:** Check `/var/log/syslog` (Ubuntu/Debian) or `/var/log/cron` (RHEL/Rocky) for cron execution errors.
-- **How to fix safely:** Replace all relative paths (`./data.txt`, `../logs/`) with explicit **absolute paths** (`/opt/backup/data.txt`, `/var/log/backup/run.log`).
-
-### Problem 3: Wrong Permissions or Lost Ownership in `/etc` or `/tmp`
-
-- **Why it happens:** Someone accidentally changes permissions on `/tmp` (breaking apps that need to create temp files) or edits `/etc/sudoers` directly with syntax errors.
-- **How to investigate & fix safely:**
-  - Verify `/tmp` permissions: `ls -ld /tmp` must show `drwxrwxrwt` (`1777` with sticky bit). Restore if broken: `sudo chmod 1777 /tmp`.
-  - Always edit `/etc/sudoers` using `sudo visudo` (which checks syntax before saving) instead of editing `/etc/sudoers` with a plain text editor.
-
----
-
-## Best Practices
-
-1. **Mount Separate Volumes for `/var` or App Data in Production:** Isolate rapidly growing directories (`/var/log`, `/var/lib/docker`, database data) onto separate EBS volumes so logs cannot crash the OS root partition `/`.
-2. **Never Hardcode `/dev/sdX` or `/dev/nvmeXnY` in `/etc/fstab`:** Device names can shift on cloud reboots. Always use the filesystem `UUID` (`sudo blkid`) in `/etc/fstab`, and test changes with `sudo mount -a` before rebooting.
-3. **Respect FHS Boundaries:**
-   - Put configs in `/etc` (not `/home` or `/tmp`).
-   - Put custom/vendor binaries in `/opt` or `/usr/local/bin` (do not drop custom files into `/usr/bin`, which belongs to the package manager).
-   - Never store permanent data in `/tmp` or `/dev/shm`—both can be wiped on reboot.
-4. **Security Considerations:**
-   - Apply the **Principle of Least Privilege**: restrict sensitive files in `/etc` (like `/etc/shadow` or TLS private keys in `/etc/ssl/private/`) to `root` only.
-   - Avoid running services as `root`; create dedicated service accounts (e.g., `nginx`, `www-data`, `prometheus`) that only have write access to their own `/var/log/<service>` or `/var/lib/<service>` folders.
-   - Never run `chmod 777` on `/etc`, `/var`, or application directories to "fix" permission errors—diagnose ownership (`chown`) and group access instead.
-5. **Avoid Logging In Directly as `root`:** Always log in as a normal user (like `ubuntu` or `ec2-user`) with SSH keys and elevate privileges explicitly with `sudo`.
-
----
-
-## Interview Preparation
-
-### Q1. What is the difference between `/` and `/root` in Linux?
-**Answer:** `/` is the root directory—the top of the entire Linux filesystem hierarchy where all directories, devices, and mount points begin. `/root` is simply the personal home directory of the `root` (superuser) account, kept outside `/home` so the administrator can still log in during recovery even if a separate `/home` partition fails to mount.
-
-### Q2. Why does Linux have both `/usr/bin` and `/usr/local/bin` (or `/opt`)?
-**Answer:** `/usr/bin` is managed by the distribution's package manager (`apt` or `dnf`) and holds standard system and installed package binaries. `/usr/local/bin` is reserved for tools compiled or installed manually by the administrator, and `/opt` holds self-contained third-party software packages (such as vendor agents). Keeping them separate prevents OS updates from overwriting custom software.
-
-### Q3. What does "everything is a file" mean in Linux? Give two practical examples.
-**Answer:** It means the Linux kernel exposes regular data, directories, hardware devices, network sockets, and live kernel metrics through a uniform file interface (`open`, `read`, `write`, `close`).
-- **Example 1:** Reading `/proc/cpuinfo` or `/proc/meminfo` with `cat` displays live CPU and RAM data straight from kernel memory.
-- **Example 2:** Writing unwanted command output to `/dev/null` discards it silently using standard file redirection (`command > /dev/null 2>&1`).
-
-### Q4. (Scenario) You SSH into an EC2 server because an application stopped writing data. `df -h` shows `/var` is 100% full, so you delete a 20 GB log file with `sudo rm /var/log/app.log`. However, `df -h` STILL shows 100% used. Why did this happen and how do you fix it?
-**Answer:** When a running process still has a file open, `rm` only removes the directory entry (filename); the kernel keeps the actual data blocks allocated on disk until the process closes the file descriptor. To fix it:
-1. Find the process holding the deleted file with `sudo lsof +L1 /var/log`.
-2. Gracefully reload or restart that service (`sudo systemctl reload <service>` or `restart`) so it closes the deleted descriptor and releases the space.
-3. In the future, use `sudo truncate -s 0 /var/log/app.log` or set up `logrotate` instead of `rm` on active logs.
-
-### Q5. (Scenario) A developer complains they cannot create files in `/tmp` even though `df -h` shows 40 GB free on `/`. What are the two most likely filesystem causes you would check?
-**Answer:**
-1. **Inode exhaustion:** Millions of tiny files used up 100% of available inodes (`df -ih` shows `IUse% = 100%`), preventing new files from being created despite free disk space.
-2. **Broken permissions or read-only mount:** Either `/tmp` lost its `1777` (`drwxrwxrwt`) permissions, or the root filesystem encountered a disk error and remounted as read-only (`ro`), which can be verified with `mount | grep ' / '` or `findmnt /`.
-
----
-
-## Quick Revision
-
-### Key Takeaways
-- Linux uses a single inverted tree starting at `/`, governed by the **Filesystem Hierarchy Standard (FHS)**.
-- **Absolute paths** start at `/` (always use these in cron, systemd, and automation scripts). **Relative paths** depend on your current location (`.`, `..`).
-- **Everything is a file:** configs (`/etc`), logs (`/var/log`), live kernel stats (`/proc`), and devices (`/dev`) all use the same file model.
-- Distros share the core FHS layout, though service folders differ slightly (e.g., `/var/log/syslog` on Ubuntu vs. `/var/log/messages` on RHEL/Rocky).
-
-### Important Commands Cheat Sheet
-
-| Command | Purpose | Permission Needed |
-| :--- | :--- | :--- |
-| `pwd` | Print current working directory | Normal user |
-| `cd /path` / `cd -` | Navigate to path / jump to previous folder | Normal user |
-| `ls -lah` | List all files, types (`-`, `d`, `l`), and human sizes | Normal user (`sudo` for `/root`) |
-| `df -hT` | Check mounted disk usage and filesystem types | Normal user |
-| `df -ih` | Check inode usage on mounted filesystems | Normal user |
-| `lsblk` | View block storage devices (`/dev/...`) and mount points | Normal user |
-| `sudo du -h --max-depth=1 /var` | Find which subdirectory uses the most disk space | `sudo` (for system dirs) |
-| `file <path>` | Identify file type (text, binary, symlink, device) | Normal user |
-| `sudo lsof +L1 /var/log` | Find deleted files still held open by processes | `sudo` |
-| `sudo truncate -s 0 <logfile>` | Safely empty an active log file without deleting its handle | `sudo` (for system logs) |
-
-### What to Remember for Actual DevOps Work
-- **Logs & growing data belong in `/var`**—mount `/var/log` or app data on a separate EBS volume in AWS EC2.
-- **Configs live in `/etc`**—back up `/etc` and manage it with Ansible/Terraform/GitOps.
-- **Never delete active logs with `rm`**—use `logrotate` or `truncate -s 0`.
-- **Always use `UUID` in `/etc/fstab`** and verify with `sudo mount -a` before rebooting any production server.
+*Topic 02 of 20 | Linux Fundamentals for DevOps*

@@ -1,503 +1,344 @@
-# Cron Jobs and Task Scheduling: Automating Linux Tasks Safely and Reliably
-
-Learn how Linux runs recurring and one-time tasks automatically using `cron`, `at`, `anacron`, and `systemd` timers in production environments.
-
----
-
-## What is it?
-
-Task scheduling in Linux is the ability to tell the operating system to run a command or script automatically at a specific time, after a delay, or on a repeating schedule—without a human sitting at the keyboard.
-
-### Simple Real-World Analogy
-
-Think of task scheduling like different types of reminders in daily life:
-
-- **`cron`** is like a **daily alarm clock**—it rings every day at 2:00 AM whether you are awake or not, as long as the power is on.
-- **`at`** is like a **one-time kitchen timer**—you set it once for "5:30 PM today" or "30 minutes from now," it goes off once, and then it is finished.
-- **`anacron`** is like a **smart to-do list that remembers missed chores**—if your computer was turned off when the daily cleanup was supposed to run, it catches up once the machine turns back on.
-- **`systemd` timers** are like a **modern smart-home automation hub**—they replace older timers with tighter logging, dependency tracking, missed-run catch-up, and random delays.
-
-### Important Technical Terms
-
-| Term | Meaning |
-| :--- | :--- |
-| **Daemon** | A background service (like `crond`, `cron`, or `atd`) that runs continuously without user interaction. |
-| **`crontab`** | Short for "cron table"—a configuration file containing a list of scheduled commands and when they should run. |
-| **Cron Expression** | A 5-field time pattern (`minute hour day month weekday`) that defines a repeating schedule. |
-| **`at`** | A command-line utility for scheduling a job to run **once** at a future time. |
-| **`anacron`** | A scheduler designed for systems not running 24/7; it runs missed periodic jobs after boot. |
-| **`systemd` Timer** | A `.timer` unit file in modern Linux that triggers a matching `.service` unit on a schedule. |
+# Cron Jobs and Task Scheduling
+> Automate recurring backups, log cleanups, and server maintenance on Linux EC2 instances using `cron`, `/etc/cron.d`, and `systemd` timers.
 
 ---
 
-## Why is it needed?
+## 1. Introduction
+- **Task scheduling** lets Linux run commands or scripts automatically at set times or intervals without manual input.
+- **`cron` (`crond`)** is a background daemon that reads schedule files (**crontabs**) and runs jobs down to the minute.
+- **`crontab -e`** edits your personal user schedule; **`/etc/cron.d/`** holds system-wide schedules that specify which user runs the job.
+- **`systemd` timers** are modern `.timer` + `.service` unit pairs with built-in `journalctl` logging, dependency ordering, and missed-run catch-up.
 
-Manually running routine maintenance tasks on dozens or hundreds of servers does not scale, wastes engineering time, and leads to human error.
-
-Task scheduling solves this by automating repetitive and time-sensitive operations:
-
-- **Reliability:** Backups, log cleanups, and certificate renewals run at exact times (such as off-peak hours) even when engineers are asleep.
-- **Consistency:** Every server executes the exact same maintenance steps in the same way.
-- **One-off Maintenance Windows:** Teams can schedule a server reboot, script execution, or firewall change for a late-night maintenance window using `at`.
-- **Resilience to Downtime:** Workstations or instances that shut down overnight still complete critical daily jobs using `anacron` or persistent `systemd` timers.
+**Real-world analogy:** `cron` is like a recurring phone alarm set for "2:00 AM every day," while a `systemd` timer is a smart-home routine that logs every run, waits for Wi-Fi first, and catches up if the hub was rebooted.
 
 ---
 
-## How does it work?
+## 2. Why Is It Needed?
+- **Eliminates manual toil:** Servers need daily backups, temp-file purges, and health checks at off-peak hours (e.g., 2:00 AM UTC) when engineers are offline.
+- **Prevents disk-full outages:** Scheduled cleanup jobs prune old Docker images, build artifacts, and temp files before `/` hits 100% on an EC2 EBS volume.
+- **Ensures consistency across fleets:** Placing drop-in files in `/etc/cron.d/` or `systemd` timers lets tools like Ansible or EC2 User Data configure identical maintenance on every instance.
+- **Supports modern cloud workflows:** `systemd` timers (`Persistent=true`) safely catch up missed maintenance after an EC2 instance was stopped overnight to save costs.
 
-Different schedulers operate in slightly different ways, though all rely on a background service checking the system clock against configured schedules.
+---
 
-```mermaid
-flowchart LR
-    U["Admin edits schedule"] --> C["User crontab or /etc/cron.d"]
-    U --> A["at queue"]
-    U --> S["systemd .timer unit"]
+## 3. How It Works
+1. You define a schedule in a user crontab (`crontab -e`), a drop-in file (`/etc/cron.d/my-job`), or a `systemd` `.timer` unit.
+2. For `cron`: the `crond` (AL2023) / `cron` (Ubuntu) daemon wakes up once per minute, checks the system clock against loaded crontabs, and spawns a minimal shell (`/bin/sh` with a tiny `PATH`).
+3. For `systemd` timers: `systemd` (PID 1) tracks monotonic or wall-clock (`OnCalendar`) triggers and starts the matching `.service` unit directly, capturing all `stdout`/`stderr` in the journal.
+4. Job output is logged to `journald` (viewable with `journalctl`) or redirected to a file (e.g., `>> /var/log/backup.log 2>&1`).
 
-    C --> D1["cron / crond checks every minute"]
-    A --> D2["atd waits until target timestamp"]
-    S --> D3["systemd PID 1 tracks timer"]
-
-    D1 --> E["Executes command with minimal PATH"]
-    D2 --> E
-    D3 --> E2["Starts matching .service unit"]
-
-    E --> L["Writes logs or sends mail"]
-    E2 --> J["Logs captured in journald"]
+```
+User / Admin
+  ├── crontab -e ─────────▶ /var/spool/cron/... ──▶ crond / cron (checks every 1 min) ──▶ runs command
+  ├── /etc/cron.d/job ────▶ (includes username) ──┘
+  └── *.timer + *.service ▶ systemd (PID 1) ──────▶ triggers .service on schedule ────▶ logs to journalctl
 ```
 
-### Step-by-Step Working Process
+### Cron 5-Field Syntax Reference
 
-1. **Cron (`cron` / `crond`)**:
-   - The `cron` daemon starts at boot and wakes up once every minute.
-   - It reads user crontabs (stored in `/var/spool/cron/`) and system files (`/etc/crontab`, `/etc/cron.d/*`).
-   - If the current system time matches a job's 5-field cron expression, `cron` forks a minimal non-interactive shell (`/bin/sh` by default) and runs the command.
-   - Output (`stdout`/`stderr`) is either redirected to a file by your command or emailed locally (if a Mail Transfer Agent is configured).
-
-2. **`at` (`atd`)**:
-   - You submit a command and a target time with `at`.
-   - `at` saves the job and your current shell environment variables into a spool file under `/var/spool/at/` (or `/var/spool/cron/atjobs/`).
-   - The `atd` daemon runs it once when that timestamp arrives, then deletes the job file.
-
-3. **`anacron`**:
-   - Triggered periodically (often by `cron` or a `systemd` timer).
-   - Reads `/etc/anacrontab` and checks timestamp files in `/var/spool/anacron/` to see how many days have passed since each job last ran.
-   - If the period (e.g., 1 day) has elapsed, it waits for the configured delay in minutes and runs the job.
-
-4. **`systemd` Timers**:
-   - `systemd` manages two paired unit files: `<name>.timer` (the schedule) and `<name>.service` (the command to execute).
-   - When the timer triggers, `systemd` starts the `.service` unit, enforcing resource limits, dependencies, and automatic logging to `journald`.
-
----
-
-## Important Concepts
-
-### 1. Cron Expression Syntax (5 Fields)
-
-Every user `crontab` line follows this exact structure:
-
-```text
+```
 ┌───────────── minute (0 - 59)
 │ ┌───────────── hour (0 - 23)
-│ │ ┌───────────── day of the month (1 - 31)
-│ │ │ ┌───────────── month (1 - 12 or JAN - DEC)
-│ │ │ │ ┌───────────── day of the week (0 - 7, where 0 and 7 are Sunday, or SUN - SAT)
+│ │ ┌───────────── day of month (1 - 31)
+│ │ │ ┌───────────── month (1 - 12)
+│ │ │ │ ┌───────────── day of week (0 - 7, Sun = 0 or 7)
 │ │ │ │ │
-* * * * *  <command_to_execute>
+* * * * *  /path/to/command
 ```
 
-#### Special Operators and Shorthand Strings
-
-| Symbol / Keyword | Meaning | Example |
-| :--- | :--- | :--- |
-| `*` | Every possible value | `* * * * *` (every minute) |
-| `,` | List of values | `0,30 * * * *` (at :00 and :30) |
-| `-` | Range of values | `0 9-17 * * 1-5` (hourly, 9 AM–5 PM, Mon–Fri) |
-| `/` | Step interval | `*/15 * * * *` (every 15 minutes) |
-| `@reboot` | Run once after system startup | `@reboot /usr/local/bin/init.sh` |
-| `@daily` | Once a day at midnight (`0 0 * * *`) | `@daily /usr/local/bin/cleanup.sh` |
-| `@hourly` | Once an hour (`0 * * * *`) | `@hourly /usr/local/bin/sync.sh` |
-| `@weekly` | Once a week on Sunday (`0 0 * * 0`) | `@weekly /usr/local/bin/report.sh` |
-
-> **Important Rule:** If both **day-of-month** and **day-of-week** are specified (not `*`), `cron` runs the job when **either** condition matches (logical OR, not AND).
-
-### 2. User Crontab vs. System Cron (`/etc/crontab` & `/etc/cron.d`)
-
-| Feature | User Crontab (`crontab -e`) | System Cron (`/etc/crontab`, `/etc/cron.d/*`) |
-| :--- | :--- | :--- |
-| **Syntax** | 5 time fields + command | 5 time fields + **`<user>`** + command |
-| **Who owns it?** | Individual user (root or non-root) | System administrator (`root` only) |
-| **Use case** | App-specific or personal tasks | System-wide jobs, packaged software jobs |
-
-Example `/etc/cron.d/db-backup` (notice the **`postgres`** username in the 6th field):
-
-```cron
-SHELL=/bin/bash
-PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
-
-30 2 * * * postgres /usr/local/bin/pg_backup.sh >> /var/log/pg_backup.log 2>&1
-```
-
-Linux also provides drop-in directories: `/etc/cron.hourly`, `/etc/cron.daily`, `/etc/cron.weekly`, and `/etc/cron.monthly`. Executable scripts placed here run automatically via `run-parts`. Avoid dots in filenames (such as `.sh`) because `run-parts` on Ubuntu/Debian skips files containing dots.
-
-### 3. `anacron` Configuration (`/etc/anacrontab`)
-
-Each entry in `/etc/anacrontab` has 4 fields:
-
-```text
-period_in_days   delay_in_minutes   job_identifier   command
-```
-
-Example:
-
-```text
-1   5   cron.daily   run-parts --report /etc/cron.daily
-7   10  cron.weekly  run-parts --report /etc/cron.weekly
-```
-
-Here, `cron.daily` runs once every `1` day, waiting `5` minutes after boot/check before starting.
-
-### 4. `cron` vs. `at` vs. `anacron` vs. `systemd` Timers
-
-| Feature | `cron` | `at` | `anacron` | `systemd` Timer |
-| :--- | :--- | :--- | :--- | :--- |
-| **Schedule type** | Recurring | One-time | Periodic (days+) | Recurring or monotonic |
-| **Smallest interval** | 1 minute | 1 minute | 1 day | Sub-second / 1 second |
-| **Catches missed runs** | No | Runs if late on startup | Yes | Yes (`Persistent=true`) |
-| **Centralized logging** | Syslog / cron log | Mail / journald | Syslog / cron log | Native `journalctl` |
-| **Dependencies & limits** | None | None | None | Full `systemd` unit control |
+| Expression | Meaning |
+|---|---|
+| `*/5 * * * *` | Every 5 minutes |
+| `0 2 * * *` | Daily at 02:00 (2:00 AM) |
+| `30 3 * * 0` | Every Sunday at 03:30 |
+| `0 0 1 * *` | First day of every month at 00:00 |
+| `@reboot` | Once at system startup (cron special string) |
 
 ---
 
-## Practical Linux Commands
+## 4. Important Commands
+
+| Command | What it does | Needs sudo? |
+|---------|-------------|-------------|
+| `crontab -e` | Edit current user's crontab | No (Yes for other users via `-u`) |
+| `crontab -l` | List current user's scheduled cron jobs | No |
+| `crontab -r` | Delete current user's entire crontab (careful!) | No |
+| `sudo systemctl status crond` | Check cron daemon on Amazon Linux 2023 | Yes |
+| `sudo systemctl status cron` | Check cron daemon on Ubuntu | Yes |
+| `systemctl list-timers --all` | List all active and inactive `systemd` timers | No |
+| `sudo journalctl -u <unit>` | View logs for a cron daemon or timer service | Yes |
 
 ### 1. Managing User Crontabs (`crontab`)
 
-**Permissions:** Normal user (manages their own crontab). Use `sudo` to manage another user's crontab with `-u`.
-
-- `crontab -e`: Edit your crontab in the default editor (validates syntax on save).
-- `crontab -l`: List your active cron jobs.
-- `crontab -r`: Remove your entire crontab (**dangerous**—asks no confirmation on many distros; avoid using it casually).
-- `sudo crontab -u www-data -l`: View the crontab for the `www-data` user.
-
 ```bash
+# List your existing cron jobs
 crontab -l
 ```
-
 Expected output:
-
-```text
+```
 # m h  dom mon dow   command
 0 2 * * * /usr/local/bin/backup.sh >> /var/log/backup.log 2>&1
-*/10 * * * * /usr/bin/python3 /opt/scripts/healthcheck.py >/dev/null 2>&1
 ```
 
-**What this means:** `backup.sh` runs daily at 2:00 AM and appends both stdout and stderr (`2>&1`) to `/var/log/backup.log`. `healthcheck.py` runs every 10 minutes and discards output.
+- **Key flags:**
+  - `-e`: Edit crontab in your default editor (`nano` or `vi`).
+  - `-l`: List current crontab entries.
+  - `-r`: Remove the entire crontab immediately (use `crontab -e` to delete a single line instead).
+  - `-u <user>`: Manage another user's crontab (requires `sudo`).
 
-### 2. Checking the Cron Service Status (Distro Differences)
+### 2. System-Wide Drop-In Jobs (`/etc/cron.d/`)
 
-**Permissions:** Normal user can check `status`; `sudo` is required to start/restart/enable.
-
-- **Ubuntu / Debian:** Service name is `cron`, spool directory is `/var/spool/cron/crontabs/`.
-- **RHEL / Rocky Linux:** Service name is `crond`, spool directory is `/var/spool/cron/`.
+Files in `/etc/cron.d/` require **6 fields** before the command (5 time fields + **username**) and must have `root` ownership with permissions `644`.
 
 ```bash
-# Ubuntu / Debian
-sudo systemctl status cron
-
-# RHEL / Rocky Linux
-sudo systemctl status crond
+# Inspect system-wide cron drop-in files
+ls -l /etc/cron.d/
+```
+Expected output:
+```
+total 4
+-rw-r--r-- 1 root root 112 Dec  1 01:15 ec2-backup
 ```
 
-Expected output (Ubuntu/Debian):
+### 3. `systemd` Timers & Logs
 
-```text
+```bash
+# List all systemd timers with next and last run timestamps
+systemctl list-timers --all
+```
+Expected output:
+```
+NEXT                        LEFT          LAST                        PASSED       UNIT                         ACTIVATES
+Tue 2026-12-01 02:00:00 UTC 44min left    Mon 2026-11-30 02:00:00 UTC 23h ago      ec2-maintenance.timer        ec2-maintenance.service
+Tue 2026-12-01 06:12:00 UTC 4h 56min left Mon 2026-11-30 06:10:00 UTC 19h ago      logrotate.timer              logrotate.service
+```
+
+- **Key `systemd` timer options:**
+  - `OnCalendar=daily` / `OnCalendar=*-*-* 02:00:00`: Wall-clock schedule (like cron).
+  - `OnBootSec=5min` / `OnUnitActiveSec=15min`: Relative interval after boot or last run.
+  - `Persistent=true`: Runs immediately at boot if a scheduled run was missed while powered off.
+  - `RandomizedDelaySec=5m`: Adds jitter so hundreds of EC2 instances don't hit S3/APIs at the exact same second.
+
+### Amazon Linux 2023 vs Ubuntu Differences
+
+| Feature | Amazon Linux 2023 | Ubuntu (22.04 / 24.04) |
+|---|---|---|
+| **Pre-installed cron?** | **No** (uses `systemd` timers by default) | **Yes** (`cron` pre-installed) |
+| **Package & service name** | `cronie` / `crond` | `cron` / `cron` |
+| **User crontab directory** | `/var/spool/cron/<user>` | `/var/spool/cron/crontabs/<user>` |
+| **Cron logs location** | `sudo journalctl -u crond` | `sudo journalctl -u cron` or `/var/log/syslog` |
+
+---
+
+## 5. AWS EC2 Practical
+
+> 🖥️ **Connect to your EC2 first:**
+> ```powershell
+> # From Windows PowerShell
+> ssh -i "your-key.pem" ec2-user@your-ec2-public-ip
+> # Ubuntu: replace ec2-user with ubuntu
+> ```
+
+### Exercise 1: Verify (or Install) the Cron Daemon
+On Amazon Linux 2023, `cronie` is not installed by default. Confirm your daemon is running first.
+
+```bash
+# Amazon Linux 2023: install and start cronie
+sudo dnf install -y cronie
+sudo systemctl enable --now crond
+sudo systemctl status crond --no-pager
+
+# Ubuntu: verify cron is already active
+sudo systemctl status cron --no-pager
+```
+Expected output (Ubuntu example):
+```
 ● cron.service - Regular background program processing daemon
-     Loaded: loaded (/lib/systemd/system/cron.service; enabled; vendor preset: enabled)
-     Active: active (running) since Mon 2026-11-23 08:00:12 UTC; 3 days ago
-   Main PID: 742 (cron)
-      Tasks: 1 (limit: 4612)
-     Memory: 1.2M
-        CPU: 14.320s
-     CGroup: /system.slice/cron.service
-             └─742 /usr/sbin/cron -f -P
+     Loaded: loaded (/usr/lib/systemd/system/cron.service; enabled; preset: enabled)
+     Active: active (running) since Tue 2026-12-01 01:10:00 UTC; 15min ago
 ```
+*Teaches:* How to check and enable the scheduler service on both distros.
 
-**What this means:** `enabled` confirms cron starts automatically at boot, and `active (running)` confirms the daemon is currently checking schedules every minute.
+### Exercise 2: Schedule a Local Backup Script with `crontab -e`
+Create a safe local backup script that archives `/etc` (read-only) to `/tmp/ec2-backups` every 2 minutes so you can verify it quickly.
 
-### 3. One-Time Scheduling with `at`
-
-**Permissions:** Normal user (unless restricted by `/etc/at.allow` or `/etc/at.deny`). Installing `at` and enabling `atd` requires `sudo`.
-
+1. Create the script and make it executable:
 ```bash
-# Install if missing:
-# Ubuntu/Debian: sudo apt update && sudo apt install -y at
-# RHEL/Rocky:    sudo dnf install -y at && sudo systemctl enable --now atd
-
-echo "/usr/local/bin/maintenance.sh >> /var/log/maint.log 2>&1" | at 23:30
+sudo mkdir -p /usr/local/bin /tmp/ec2-backups
+sudo tee /usr/local/bin/ec2-config-backup.sh > /dev/null <<'EOF'
+#!/bin/bash
+set -euo pipefail
+mkdir -p /tmp/ec2-backups
+tar -czf "/tmp/ec2-backups/etc-$(date +%Y%m%d-%H%M).tar.gz" /etc/hosts /etc/ssh/sshd_config 2>/dev/null
+EOF
+sudo chmod +x /usr/local/bin/ec2-config-backup.sh
 ```
-
+2. Open your crontab and add the job (use full paths and log output):
+```bash
+crontab -e
+```
+Add this line, save, and exit:
+```cron
+*/2 * * * * /usr/local/bin/ec2-config-backup.sh >> /tmp/ec2-backup.log 2>&1
+```
+3. Verify it was saved and check the generated backup after 2 minutes:
+```bash
+crontab -l
+ls -lh /tmp/ec2-backups/
+```
 Expected output:
-
-```text
-warning: commands will be executed using /bin/sh
-job 4 at Thu Nov 26 23:30:00 2026
 ```
+total 4.0K
+-rw-r--r-- 1 ec2-user ec2-user 1.4K Dec  1 01:22 etc-20261201-0122.tar.gz
+```
+*Teaches:* Writing idempotent scripts with full paths, scheduling with `crontab -e`, and redirecting `stdout`/`stderr`.
 
-View pending `at` jobs or remove one:
+### Exercise 3: Create a System-Wide Job in `/etc/cron.d`
+Use `/etc/cron.d/` when a package or automation tool needs a dedicated drop-in file that specifies the user.
 
 ```bash
-atq
-```
-
-Expected output:
-
-```text
-4	Thu Nov 26 23:30:00 2026 a devops
-```
-
-```bash
-atrm 4
-```
-
-**What this means:** `atq` shows Job ID `4`, scheduled time, queue `a`, and owner `devops`. `atrm 4` cancels the scheduled job before it runs.
-
-### 4. Inspecting `anacron`
-
-**Permissions:** Normal user can read `/etc/anacrontab` and test syntax; `sudo` is needed to inspect `/var/spool/anacron` timestamps or force a run.
-
-```bash
-cat /etc/anacrontab
-```
-
-Expected output:
-
-```text
-SHELL=/bin/sh
+# Write a drop-in file that logs disk usage every 5 minutes as root
+sudo tee /etc/cron.d/ec2-disk-check > /dev/null <<'EOF'
+SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
-HOME=/root
-LOGNAME=root
+*/5 * * * * root df -h / >> /var/log/ec2-disk-check.log 2>&1
+EOF
 
-1	5	cron.daily	run-parts --report /etc/cron.daily
-7	10	cron.weekly	run-parts --report /etc/cron.weekly
-@monthly	15	cron.monthly	run-parts --report /etc/cron.monthly
+# Required permissions (644, owned by root)
+sudo chmod 644 /etc/cron.d/ec2-disk-check
 ```
-
-Check last-run dates:
-
+Wait up to 5 minutes, then verify execution:
 ```bash
-sudo head -n 1 /var/spool/anacron/*
+tail -n 4 /var/log/ec2-disk-check.log
 ```
-
 Expected output:
-
-```text
-==> /var/spool/anacron/cron.daily <==
-20261126
-
-==> /var/spool/anacron/cron.monthly <==
-20261101
-
-==> /var/spool/anacron/cron.weekly <==
-20261122
 ```
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/root       7.7G  2.1G  5.6G  28% /
+```
+*Teaches:* Using the 6-field `/etc/cron.d` format (including `root` user and `PATH`) for DevOps drop-in automation.
 
-**What this means:** Each file stores a `YYYYMMDD` stamp showing the last day that job ran.
+### Exercise 4: Create a `systemd` Timer for EC2 Maintenance
+Build a modern `systemd` timer that cleans old files in `/tmp/ec2-backups` and tracks missed runs (`Persistent=true`).
 
-### 5. Creating and Inspecting `systemd` Timers
-
-**Permissions:** Creating unit files in `/etc/systemd/system/` and enabling timers requires `sudo`. Viewing timers (`list-timers`, `status`) works as a normal user.
-
-Create `/etc/systemd/system/db-cleanup.service` (the task):
-
-```ini
+1. Create the `.service` unit:
+```bash
+sudo tee /etc/systemd/system/ec2-cleanup.service > /dev/null <<'EOF'
 [Unit]
-Description=Clean temporary database files
+Description=Clean old EC2 backup archives
 
 [Service]
 Type=oneshot
-User=postgres
-ExecStart=/usr/local/bin/db_cleanup.sh
+ExecStart=/usr/bin/find /tmp/ec2-backups -type f -name "*.tar.gz" -mmin +5 -delete
+EOF
 ```
-
-Create `/etc/systemd/system/db-cleanup.timer` (the schedule):
-
-```ini
+2. Create the matching `.timer` unit:
+```bash
+sudo tee /etc/systemd/system/ec2-cleanup.timer > /dev/null <<'EOF'
 [Unit]
-Description=Run db-cleanup daily with catch-up and jitter
+Description=Run EC2 backup cleanup every 5 minutes
 
 [Timer]
-OnCalendar=*-*-* 03:00:00
-RandomizedDelaySec=15m
+OnBootSec=1min
+OnUnitActiveSec=5min
 Persistent=true
 
 [Install]
 WantedBy=timers.target
+EOF
 ```
-
-Reload `systemd`, enable the timer, and inspect active timers:
-
+3. Reload, enable, and inspect:
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable --now db-cleanup.timer
-systemctl list-timers --all
+sudo systemctl enable --now ec2-cleanup.timer
+systemctl list-timers ec2-cleanup.timer --no-pager
+sudo journalctl -u ec2-cleanup.service -n 5 --no-pager
 ```
-
 Expected output:
-
-```text
-NEXT                        LEFT          LAST                        PASSED       UNIT                         ACTIVATES
-Fri 2026-11-27 03:08:14 UTC 7h 21min left Thu 2026-11-26 03:04:51 UTC 16h ago      db-cleanup.timer             db-cleanup.service
-Fri 2026-11-27 06:12:00 UTC 10h left      Thu 2026-11-26 06:12:01 UTC 13h ago      apt-daily.timer              apt-daily.service
 ```
+NEXT                        LEFT     LAST PASSED UNIT              ACTIVATES
+Tue 2026-12-01 01:30:00 UTC 4min     -    -      ec2-cleanup.timer ec2-cleanup.service
+```
+*Teaches:* Pairing `.service` and `.timer` units, reloading `systemd`, and querying logs via `journalctl`.
 
-Validate any `OnCalendar` expression before deploying:
-
+### Exercise 5: Cleanup (Avoid Leaving Test Jobs Running)
+Remove the test schedules and temp files so they do not consume disk space or clutter your EC2 instance:
 ```bash
-systemd-analyze calendar "Mon..Fri *-*-* 02:30:00"
+# 1. Remove user crontab line (or clear test crontab with crontab -r ONLY if you have no other jobs)
+crontab -r
+
+# 2. Remove /etc/cron.d test file and log
+sudo rm -f /etc/cron.d/ec2-disk-check /var/log/ec2-disk-check.log
+
+# 3. Disable and remove systemd timer + service
+sudo systemctl disable --now ec2-cleanup.timer
+sudo rm -f /etc/systemd/system/ec2-cleanup.timer /etc/systemd/system/ec2-cleanup.service
+sudo systemctl daemon-reload
+
+# 4. Remove test script and backup files
+sudo rm -rf /usr/local/bin/ec2-config-backup.sh /tmp/ec2-backups /tmp/ec2-backup.log
 ```
-
-Expected output:
-
-```text
-  Original form: Mon..Fri *-*-* 02:30:00
-Normalized form: Mon..Fri *-*-* 02:30:00
-    Next elapse: Fri 2026-11-27 02:30:00 UTC
-       (in UTC): Fri 2026-11-27 02:30:00 UTC
-       From now: 6h 42min left
-```
-
-**What this means:** `list-timers` shows exact next and previous execution times (notice `03:08:14` instead of `03:00:00` due to `RandomizedDelaySec=15m`). `systemd-analyze calendar` confirms your expression parses as intended.
 
 ---
 
-## Real-World DevOps Use Cases
+## 6. Real-World DevOps Usage
+- **SSL certificate renewal (Nginx + Certbot):** Certbot installs a `systemd` timer (`certbot.timer`) or `/etc/cron.d/certbot` entry that runs twice daily with a randomized delay and reloads Nginx after renewal.
+- **Docker disk housekeeping:** Production hosts run a daily cron job or `systemd` timer (`docker system prune -af --filter "until=168h"`) to stop build caches from filling EBS volumes.
+- **Automated backups to Amazon S3:** Nightly `cron` or `systemd` jobs dump PostgreSQL/MySQL databases (`pg_dump` / `mysqldump`) and sync archives with `aws s3 cp` using an EC2 IAM Role (never hardcoded keys).
+- **Configuration management (Ansible):** Teams deploy maintenance schedules via Ansible's `ansible.builtin.cron` module (writing to `/etc/cron.d/`) or `systemd` templates so every EC2 instance stays uniform.
 
-### Scenario 1: Automated S3 Database Backups on AWS EC2 with Overlap Protection
+---
 
-On an AWS EC2 instance running PostgreSQL, DevOps engineers schedule a nightly backup script that dumps the database, compresses it, and uploads it to Amazon S3 using an **IAM Instance Profile** (so no AWS access keys are stored on disk).
+## 7. Troubleshooting
 
-If a backup takes longer than expected, two backup jobs running at once can exhaust CPU and disk I/O. Wrapping the command with `flock` guarantees only one instance runs at a time.
+| Error / Problem | Cause | Fix |
+|---|---|---|
+| Cron job works manually but fails in `cron` (`command not found`) | `cron` runs with a minimal `PATH` (often `/usr/bin:/bin`) | Use absolute paths (`/usr/local/bin/aws`) or define `PATH=...` at the top of the crontab |
+| `/etc/cron.d/myjob` is silently ignored | Wrong permissions, non-root owner, dot `.` in filename, or missing username column | Set `chown root:root`, `chmod 644`, avoid `.` in filename, and include the 6th user field |
+| Job ran at the wrong hour on AWS EC2 | EC2 defaults to `UTC`, while you scheduled in local time | Run `timedatectl` to check timezone; schedule in UTC or set `CRON_TZ` / update timezone |
+| `crontab: command not found` on AL2023 | Amazon Linux 2023 omits `cronie` by default | Run `sudo dnf install -y cronie && sudo systemctl enable --now crond` |
+| `systemd` timer enabled, but `.service` fails | Missing `Type=oneshot` or bad `ExecStart` path | Test with `sudo systemctl start <name>.service` and inspect `sudo journalctl -u <name>.service` |
 
-In `/etc/cron.d/pg-s3-backup`:
+---
 
-```cron
-SHELL=/bin/bash
-PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+## 8. Interview Questions
 
-0 1 * * * postgres /usr/bin/flock -n /var/lock/pg-backup.lock /usr/local/bin/pg_to_s3.sh >> /var/log/pg-backup.log 2>&1
-```
+**Beginner:**
+1. **Q:** What do the 5 fields in a `cron` expression represent?
+   **A:** Minute (`0-59`), Hour (`0-23`), Day of Month (`1-31`), Month (`1-12`), and Day of Week (`0-7`, where `0` and `7` are Sunday).
 
-- **`flock -n /var/lock/pg-backup.lock`**: Acquires a non-blocking lock. If yesterday's backup is still running, today's run exits immediately instead of overloading the EC2 instance.
-- **Fleet Scaling Note:** If you manage 50 EC2 instances uploading to S3 simultaneously, prefer a `systemd` timer with `RandomizedDelaySec=10m` (or AWS EventBridge / SSM State Manager) to avoid network/API spikes.
+2. **Q:** What is the difference between `crontab -e` and `/etc/cron.d/`?
+   **A:** `crontab -e` edits a single user's personal crontab (5 time fields). `/etc/cron.d/` stores system-wide drop-in files managed by admins/automation and requires a 6th field specifying which user runs the command.
 
-### Scenario 2: TLS Certificate Renewal & Safe Maintenance Windows in Production
+3. **Q:** Why do scripts often work in your SSH terminal but fail when executed by `cron`?
+   **A:** `cron` uses a minimal non-interactive shell environment without your `.bashrc` variables and with a restricted `PATH`, so commands like `aws` or `docker` fail unless full paths or `PATH=` are set.
 
-Modern Linux distributions (Ubuntu and Rocky Linux) use `systemd` timers for critical infrastructure tasks such as `certbot.timer` (renewing Let's Encrypt TLS certificates twice daily with random jitter) and `fstrim.timer` (trimming unused blocks on cloud SSD volumes like AWS EBS).
+**Intermediate:**
+4. **Q:** Your EC2 instance shuts down every night from 10 PM to 6 AM to save costs, and your 2 AM `cron` backup never runs. How do you fix this without keeping the instance on?
+   **A:** Replace the `cron` job with a `systemd` `.timer` unit that sets `Persistent=true` (or install `anacron`). When the EC2 instance boots at 6 AM, `systemd` detects the missed 2 AM run and triggers the backup immediately.
 
-Meanwhile, during a scheduled change window, an engineer can safely schedule a one-off configuration reload or temporary debug capture to stop automatically after 30 minutes:
+5. **Q:** What happens if a `cron` job scheduled every minute (`* * * * *`) takes 3 minutes to finish?
+   **A:** `cron` does not wait for the previous run to finish—it spawns overlapping instances every minute, which can exhaust CPU/memory. Prevent this by wrapping the command with `flock` (a file lock) or using a `systemd` timer (`OnUnitActiveSec`).
 
+---
+
+## 9. Quick Revision
+
+| Concept | Key Point |
+|---|---|
+| `crontab -e` / `-l` | Edit or list current user's 5-field cron schedule |
+| `/etc/cron.d/` | System-wide drop-in cron files (6th field = user, `chmod 644`) |
+| `crond` vs `cron` | Service name on Amazon Linux 2023 (`cronie` pkg) vs Ubuntu |
+| `systemd` `.timer` | Modern scheduler pairing `.timer` + `.service` with `journalctl` logs |
+| `Persistent=true` | Catches up missed timer runs after reboot or EC2 downtime |
+| `PATH` & `UTC` | Always use absolute binary paths and verify `timedatectl` timezone |
+
+**Must-remember commands:**
 ```bash
-echo "sudo systemctl stop tcpdump-debug" | at now + 30 minutes
+crontab -e                         # Edit user's cron jobs
+systemctl list-timers --all        # View all systemd timers and next run times
+sudo journalctl -u crond -f        # Watch live cron logs (use 'cron' on Ubuntu)
 ```
 
-This prevents leftover debugging tools from filling up `/var` disk space on a production server.
-
 ---
-
-## Troubleshooting
-
-### 1. "My script works manually in my terminal, but fails in `cron`"
-
-- **Cause:** `cron` runs with a stripped-down environment (`PATH` is usually only `/usr/bin:/bin`), a different working directory (`$HOME`), and no interactive shell profile (`~/.bashrc` is not sourced).
-- **Investigate:** Check logs:
-  - Ubuntu/Debian: `grep CRON /var/log/syslog` or `journalctl -u cron -n 50`
-  - RHEL/Rocky Linux: `sudo grep CROND /var/log/cron` or `journalctl -u crond -n 50`
-- **Fix:** Use absolute paths for all binaries and files (e.g., `/usr/local/bin/aws` instead of `aws`), or explicitly define `PATH=` at the top of the crontab. Capture errors using `>> /var/log/myjob.log 2>&1`.
-
-### 2. "A cron job with `date +%F` never runs or fails with syntax errors"
-
-- **Cause:** In crontabs, unescaped `%` characters are treated as **newlines**, and anything after the first `%` is sent to the command's standard input.
-- **Investigate:** Look in syslog/cron logs for truncated commands such as `/usr/local/bin/backup.sh $(date +`.
-- **Fix:** Escape every `%` with a backslash (`\%`), or move the `date` logic inside a standalone shell script:
-
-  ```cron
-  0 3 * * * /usr/local/bin/backup.sh > /var/log/backup-$(date +\%F).log 2>&1
-  ```
-
-### 3. "Permission denied or user cannot edit crontab"
-
-- **Cause:** Access is controlled by `/etc/cron.allow` and `/etc/cron.deny`.
-- **Rule:**
-  - If `/etc/cron.allow` exists, **only** users listed inside it can use `crontab`.
-  - If `/etc/cron.allow` does not exist, `/etc/cron.deny` is checked; users listed there are blocked.
-- **Fix:** Verify both files with `ls -l /etc/cron.allow /etc/cron.deny` and add authorized service/admin accounts appropriately.
-
-### 4. "A `systemd` timer is enabled, but its service fails silently"
-
-- **Cause:** Syntax error in `.service`, wrong `User=`, SELinux denial (common on RHEL/Rocky), or missing executable permissions.
-- **Investigate:**
-
-  ```bash
-  systemctl status myjob.timer myjob.service
-  journalctl -u myjob.service -n 50 --no-pager
-  ```
-
-- **Fix:** Ensure the target script has `chmod +x`, proper ownership, and valid SELinux context (`restorecon -v /usr/local/bin/myjob.sh` on RHEL/Rocky).
-
----
-
-## Best Practices
-
-1. **Always use full paths and explicit `PATH`:** Never rely on your interactive user's `$PATH` inside `cron` or `systemd` units.
-2. **Always redirect output and rotate logs:** Use `>> /var/log/job.log 2>&1` and pair custom log files with `logrotate` so logs never fill up `/` or `/var`.
-3. **Use `flock` for long-running cron jobs:** Prevent overlapping executions when a job runs longer than its interval.
-4. **Follow Least Privilege:** Do not run application jobs as `root` in `sudo crontab -e` when a dedicated non-privileged user (e.g., `postgres`, `www-data`, or a service account) can run them in `/etc/cron.d/` or via `User=` in a `systemd` service.
-5. **Secure script permissions:** Scripts executed by `root` cron jobs or `systemd` timers must be owned by `root` and writable **only** by `root` (`chmod 750` or `700`). A world-writable script (`chmod 777`) run by root cron is a critical privilege escalation vulnerability.
-6. **Avoid storing secrets in crontabs:** Never hardcode passwords, tokens, or AWS keys directly in crontab commands (they appear in process listings via `ps` and in logs). Use IAM roles, environment files with `chmod 600`, or a secrets manager.
-7. **Prefer `systemd` timers for new production workloads:** They provide structured `journald` logs, `Persistent=true` catch-up, `RandomizedDelaySec=` jitter, and dependency ordering (`After=network-online.target`).
-
----
-
-## Interview Preparation
-
-### Q1. What do the 5 fields in a `crontab` expression represent?
-**Answer:** From left to right: **Minute** (`0–59`), **Hour** (`0–23`), **Day of Month** (`1–31`), **Month** (`1–12`), and **Day of Week** (`0–7`, where both `0` and `7` represent Sunday).
-
-### Q2. What is the difference between a user `crontab` (`crontab -e`) and `/etc/cron.d/`?
-**Answer:** A user `crontab` has 5 time fields followed directly by the command and runs as that user. Files in `/etc/cron.d/` (and `/etc/crontab`) have a **6th field specifying the username** to run the command as, making them better for system-wide or application deployments managed by configuration tools like Ansible.
-
-### Q3. Why would a script work when run manually in SSH, but fail when executed by `cron`?
-**Answer:** `cron` runs in a minimal non-interactive environment with a restricted `PATH` (typically `/usr/bin:/bin`) and does not load `~/.bashrc` or `~/.bash_profile`. Missing environment variables, relative paths, or unescaped `%` characters in commands are the most common culprits.
-
-### Q4. Scenario: Your team manages 100 EC2 instances, and a cron job runs at `0 0 * * *` on all of them to pull updates from an internal API. Every midnight, the API crashes. How do you fix this?
-**Answer:** This is a "thundering herd" problem caused by all 100 servers hitting the API at the exact same second. I would migrate the job to a **`systemd` timer** with `RandomizedDelaySec=15m` (or add a random sleep in the script/cron wrapper, e.g., `sleep $((RANDOM % 600))`) so requests spread evenly across the window.
-
-### Q5. Scenario: A critical daily database cleanup cron job runs at 2:00 AM, but a test server is routinely powered off overnight. How do you ensure the cleanup still runs?
-**Answer:** Standard `cron` skips missed runs while the machine is off. I would either configure the job via **`anacron`** (for daily/weekly/monthly tasks) or use a **`systemd` timer with `Persistent=true`**, which records the last run timestamp and immediately triggers the missed job after the server boots.
-
----
-
-## Quick Revision
-
-### Key Takeaways
-
-- **`cron`** handles fixed recurring schedules (1-minute granularity) for 24/7 servers.
-- **`at`** handles one-time future tasks (`atq` to list, `atrm` to delete).
-- **`anacron`** catches up missed daily/weekly/monthly jobs on machines that shut down.
-- **`systemd` timers** are the modern standard for production: better logging (`journalctl`), missed-run catch-up (`Persistent=true`), and load spreading (`RandomizedDelaySec=`).
-- Always use absolute paths, escape `%` as `\%` in crontabs, prevent overlaps with `flock`, and never make cron-executed scripts world-writable.
-
-### Cheat Sheet Table
-
-| Task | Command / Path | Notes |
-| :--- | :--- | :--- |
-| Edit your crontab | `crontab -e` | Normal user; validates syntax on save |
-| List your cron jobs | `crontab -l` | Add `-u <user>` with `sudo` for others |
-| System drop-in cron | `/etc/cron.d/<name>` | Requires `<user>` as 6th field |
-| Check cron service | `systemctl status cron` (Ubuntu) / `crond` (RHEL) | Service names differ by distro |
-| View cron logs | `grep CRON /var/log/syslog` (Ubuntu) / `/var/log/cron` (RHEL) | Or `journalctl -u cron` / `crond` |
-| Schedule one-time job | `echo "/path/cmd" \| at 22:00` | Requires `atd` service running |
-| List / delete `at` jobs | `atq` / `atrm <id>` | Normal user manages own jobs |
-| List `systemd` timers | `systemctl list-timers --all` | Shows `NEXT` and `LAST` run times |
-| Test `systemd` schedule | `systemd-analyze calendar "<expr>"` | Verifies `OnCalendar=` syntax safely |
-| Check timer job logs | `journalctl -u <name>.service` | Shows full stdout/stderr of runs |
+*Topic 14 of 20 | Linux Fundamentals for DevOps*

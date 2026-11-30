@@ -1,389 +1,262 @@
-# Introduction to Linux: The Engine Behind Modern Cloud and DevOps
+# Introduction to Linux
 
-Linux is an open-source operating system kernel that powers the vast majority of cloud servers, containers, supercomputers, and DevOps infrastructure worldwide.
-
----
-
-## What is it?
-
-Think of a computer like a restaurant:
-
-- **Hardware (CPU, RAM, Disk, Network)** is the kitchen equipment—stoves, ovens, and refrigerators.
-- **Applications (Web servers, Databases, Browsers)** are the chefs preparing meals.
-- **The Linux Kernel** is the kitchen manager. Chefs never wire electricity directly into the oven; they ask the manager for resources, and the manager safely schedules who uses what, when, and how much.
-- **A Linux Distribution (OS)** is the complete, ready-to-run restaurant: the kitchen manager (kernel) plus the tools, menu system, utilities, package manager, and configuration files needed to actually operate.
-
-Technically, **Linux** refers strictly to the **Linux kernel**, originally created by **Linus Torvalds** in **1991** as a free, Unix-like kernel for personal computers. Over time, developers combined the Linux kernel with **GNU tools** (shells, compilers, core utilities like `ls` and `cp`), system services (`systemd`), and package managers to build complete operating systems called **Linux distributions** (often shortened to **distros**).
-
-### Key Terms at a Glance
-
-| Term | Plain-English Meaning |
-| :--- | :--- |
-| **Kernel** | The core program that sits between hardware and software, managing CPU, memory, disks, devices, and security. |
-| **Operating System (OS)** | The kernel plus user-facing tools, libraries, shells, and services that make a computer usable. |
-| **Distribution (Distro)** | A packaged Linux OS (such as Ubuntu, Debian, or Rocky Linux) with a specific package manager, release cycle, and default tools. |
-| **Open Source** | Software whose source code is publicly available to inspect, modify, and redistribute under a license (Linux uses **GPLv2**). |
-| **Shell** | A command-line interpreter (such as `bash`) that takes typed commands and asks the OS to run them. |
-
-### Brief History (Why It Exists)
-
-- **1969–1980s (Unix & GNU):** AT&T Bell Labs created Unix, which became popular in universities and enterprises, but its code was proprietary. In 1983, Richard Stallman started the **GNU Project** to build a completely free Unix-like OS—producing compilers and utilities, though its kernel was unfinished.
-- **1991 (Linux Kernel):** Finnish student Linus Torvalds released the first Linux kernel on Usenet, combining it with GNU tools to form a complete free OS.
-- **1990s–Present (Enterprise & Cloud):** Red Hat, Debian, and Ubuntu made Linux enterprise-ready. Today, Linux runs on most public cloud instances (AWS EC2, GCP, Azure), Kubernetes nodes, CI/CD runners, and embedded devices.
+> Understand what Linux is, how the kernel and OS work together, why it powers the cloud, and how to navigate an AWS EC2 terminal.
 
 ---
 
-## Why is it needed?
+## 1. Introduction
 
-Before Linux became mainstream, server teams had to pay expensive per-CPU or per-seat licenses for proprietary Unix systems or Windows Server, and they could not inspect or customize the operating system's internals.
+- **Linux** is an open-source, Unix-like operating system kernel created by Linus Torvalds in 1991.
+- **Kernel vs. OS:** The **kernel** is the core program managing hardware (CPU, memory, disk, network), while a **Linux distribution (distro)** bundles the kernel with system utilities, package managers, and tools to form a complete OS.
+- **Distributions:** Common cloud distros include **Amazon Linux 2023 (AL2023)** (RPM/DNF-based, AWS-optimized) and **Ubuntu** (DEB/APT-based, widely used across DevOps).
+- **CLI-first:** Cloud servers run without a GUI to save resources; administrators manage everything via a terminal shell (usually `bash`).
 
-Linux solves several critical problems for administrators and DevOps engineers:
-
-1. **Zero Licensing Cost at Scale:** Spinning up 1 or 10,000 AWS EC2 instances or Docker containers on Ubuntu or Rocky Linux requires no OS license fees (enterprise support subscriptions like Red Hat Enterprise Linux are optional).
-2. **Stability and Uptime:** Linux servers routinely run for months or years without needing reboots for routine application or configuration changes.
-3. **Automation-First Design:** Almost everything in Linux is configured through plain-text files and command-line tools, making it easy to automate with Bash, Python, Ansible, and Terraform.
-4. **Security and Isolation:** Built-in multi-user permissions, namespaces, cgroups, and mandatory access controls (AppArmor/SELinux) isolate workloads safely—this is literally the foundation of Docker and Kubernetes containers.
-5. **Cloud and Tooling Standard:** Nearly every DevOps tool (Docker, Kubernetes, Terraform, Nginx, Prometheus, Git) is built for Linux first.
+> 💡 **Analogy:** Think of a car—the **kernel** is the engine doing the mechanical work, while the **OS distribution** is the steering wheel, dashboard, and pedals that let you actually drive it.
 
 ---
 
-## How does it work?
+## 2. Why Is It Needed?
 
-When you type a command or run an application on Linux, the system separates **User Space** (where applications run safely with limited privileges) from **Kernel Space** (where the kernel talks directly to hardware). Applications cannot touch hardware directly; instead, they ask the kernel via **System Calls (syscalls)**.
+- **Cost & Licensing:** Linux is free and open-source, eliminating per-server OS licensing costs when scaling to hundreds of EC2 instances.
+- **Stability & Uptime:** Linux servers run for months or years without requiring reboots for routine configuration changes.
+- **Resource Efficiency:** Running headless (no desktop GUI) leaves almost all CPU and RAM for production workloads like containers and web servers.
+- **Automation-Friendly:** Text-based configuration files and native shell scripting make provisioning with CI/CD, Terraform, and Ansible seamless.
 
-```mermaid
-flowchart TD
-    A["User or DevOps Engineer (SSH / Terminal)"] --> B["Shell (e.g., bash) & User Applications"]
-    B --> C["System Libraries (e.g., glibc) & System Calls"]
-    C --> D["Linux Kernel (Process, Memory, Filesystem, Network)"]
-    D --> E["Hardware (CPU, RAM, Disk, NIC)"]
+---
+
+## 3. How It Works
+
+1. **Hardware Layer:** Physical or virtualized EC2 resources (vCPU, RAM, EBS storage, network interface).
+2. **Linux Kernel:** Allocates hardware resources, schedules processes, enforces permissions, and handles system calls.
+3. **Shell (`bash`):** Interprets the commands you type over SSH and sends requests to the kernel.
+4. **User Space & Tools:** Utilities (`ls`, `cat`, `dnf`/`apt`) and server apps (Nginx, Docker) run on top of the kernel.
+
+```
++---------------------------------------------------+
+|   User Space: Shell (bash), CLI Tools, Docker     |
++---------------------------------------------------+
+|   Linux Kernel: CPU, Memory, Disk, Network Mgmt   |
++---------------------------------------------------+
+|   Hardware / AWS EC2 Hypervisor (Nitro System)    |
++---------------------------------------------------+
 ```
 
-### Step-by-Step Execution Flow
-
-1. **Booting (BIOS/UEFI -> Bootloader -> Kernel):** When a server or EC2 instance powers on, firmware loads the bootloader (usually **GRUB**), which loads the compressed Linux kernel into RAM and starts the first user-space process, **PID 1** (`systemd`).
-2. **Service Startup:** `systemd` mounts filesystems, configures networking, and starts background services (`sshd`, web servers, Docker).
-3. **User Interaction:** You connect over SSH and interact with the **Shell** (`bash`).
-4. **System Call Boundary:** When you run a command or a web app reads a file, standard libraries pass a **system call** (such as `open()`, `read()`, `fork()`) to the kernel.
-5. **Hardware Control & Isolation:** The kernel verifies permissions, allocates CPU time and memory, reads data from disk or network hardware, and returns the result safely to User Space.
-
 ---
 
-## Important Concepts
+## 4. Important Commands
 
-### 1. Kernel vs. Operating System
+| Command | What it does | Needs sudo? |
+|---------|-------------|-------------|
+| `whoami` | Prints the current logged-in username | No |
+| `uname -a` | Displays kernel version and system architecture | No |
+| `cat /etc/os-release` | Shows Linux distribution name and version | No |
+| `pwd` | Prints the current working directory path | No |
+| `ls -la` | Lists all files including hidden ones with details | No |
+| `cd <dir>` | Changes the current working directory | No |
+| `clear` | Clears the terminal screen | No |
 
-Understanding this distinction prevents huge confusion when managing cloud servers and containers:
-
-- **Linux Kernel:** Just the engine (`vmlinuz` + kernel modules). It does not include `bash`, `apt`, `dnf`, or `nginx`.
-- **Linux OS (Distribution):** The kernel + GNU utilities + `systemd` + package manager + default security policies.
-- **Container Note:** A Docker container on a Linux host **does not run its own kernel**. An Alpine or Ubuntu container brings its own user-space tools and libraries, while sharing the host machine's Linux kernel.
-
-### 2. Major Linux Distribution Families
-
-Most production servers belong to one of two major families:
-
-| Family | Examples | Package Format & Tool | Common Use Cases |
-| :--- | :--- | :--- | :--- |
-| **Debian-based** | Debian, Ubuntu LTS | `.deb` / `apt` | Cloud servers (AWS EC2), startups, Kubernetes worker nodes, CI/CD runners |
-| **RHEL-based** | Red Hat Enterprise Linux (RHEL), Rocky Linux, AlmaLinux, Amazon Linux | `.rpm` / `dnf` (formerly `yum`) | Enterprise banking/telecom, compliance-heavy workloads, AWS-native environments |
-| **Lightweight / Container** | Alpine Linux | `.apk` / `apk` | Minimal Docker container images (small attack surface, tiny footprint) |
-
-> **Note on Amazon Linux:** Amazon Linux 2023 is RPM-based (`dnf`) and specifically tuned by AWS for EC2 instances.
-
-### 3. The Open-Source Model (Upstream, Downstream, and Licensing)
-
-- **GPLv2 License:** Linux is licensed under the GNU General Public License v2. Anyone can read, modify, and distribute the kernel, provided any distributed modifications also remain open source under the same license.
-- **Upstream vs. Downstream:** Kernel developers and projects create features **upstream** (e.g., kernel.org). Distributions like Debian, Ubuntu, and RHEL pull those releases **downstream**, test them, apply security backports, and support them for years (e.g., Ubuntu **LTS**—Long Term Support—receives 5 years of standard security updates).
-- **Enterprise Support Model:** You do not buy Linux software itself; companies like Red Hat and Canonical sell enterprise support, certified hardware compatibility, compliance tooling, and SLA guarantees.
-
-### 4. Why Linux Dominates Servers and Cloud
-
-- **Lightweight Footprint:** A server without a GUI runs comfortably on 512 MB–1 GB of RAM, saving real money on cloud bills.
-- **Hardware Portability:** The same Linux kernel runs on Raspberry Pis, AWS Graviton (`arm64`) processors, standard `x86_64` VMs, and the world's top supercomputers.
-- **Native Container Primitives:** Linux kernel features (**namespaces** for isolation and **cgroups** for resource limits) power Docker, containerd, and Kubernetes natively.
-
----
-
-## Practical Linux Commands
-
-Before running automation or debugging production servers, you must know how to inspect what Linux kernel, distribution, hardware, and privileges you are working with.
-
-### 1. `uname` — Inspect Kernel and Architecture
-
-- **Permissions:** Normal user (no `sudo` required).
-- **Important Options:**
-  - `-r`: Print kernel release version.
-  - `-m`: Print machine hardware architecture (`x86_64` or `aarch64`).
-  - `-a`: Print all system/kernel information.
-- **Distro Difference:** Identical on Ubuntu/Debian and RHEL/Rocky Linux.
+### Inspect System & Identity
 
 ```bash
+# Check current user, kernel info, and OS distribution
+whoami
 uname -a
-```
-
-**Expected Output:**
-
-```text
-Linux web-prod-01 6.8.0-45-generic #45-Ubuntu SMP PREEMPT_DYNAMIC x86_64 x86_64 x86_64 GNU/Linux
-```
-
-**What it means:** The OS kernel is `Linux`, hostname is `web-prod-01`, kernel release is `6.8.0-45-generic`, and CPU architecture is `x86_64` (64-bit Intel/AMD).
-
----
-
-### 2. `cat /etc/os-release` — Identify the Linux Distribution
-
-- **Permissions:** Normal user.
-- **Purpose:** Reads the standardized OS metadata file present on modern Linux distributions.
-- **Distro Difference:** The file path is identical across Ubuntu, Debian, RHEL, Rocky Linux, and Amazon Linux, though the contents reflect each distro.
-
-```bash
 cat /etc/os-release
 ```
 
-**Expected Output (Ubuntu 24.04 LTS):**
-
+Expected output format (Amazon Linux 2023):
 ```text
-PRETTY_NAME="Ubuntu 24.04.1 LTS"
+ec2-user
+Linux ip-<private-ip>.<region>.compute.internal 6.1.<patch>-<build>.amzn2023.x86_64 #1 SMP ... x86_64 GNU/Linux
+NAME="Amazon Linux"
+VERSION="2023"
+ID="amzn"
+...
+```
+
+Expected output format (Ubuntu):
+```text
+ubuntu
+Linux ip-<private-ip> 6.8.<patch>-aws #... SMP ... x86_64 GNU/Linux
+PRETTY_NAME="Ubuntu 24.04 LTS"
 NAME="Ubuntu"
-VERSION_ID="24.04"
 ID=ubuntu
-ID_LIKE=debian
+...
 ```
 
-**Expected Output (Rocky Linux 9):**
-
-```text
-NAME="Rocky Linux"
-VERSION="9.4 (Blue Onyx)"
-ID="rocky"
-ID_LIKE="rhel centos fedora"
-VERSION_ID="9.4"
-```
-
-**What it means:** `ID` tells you the exact distro (`ubuntu` vs `rocky`), and `ID_LIKE` tells you its family (`debian` vs `rhel`), which immediately tells you whether to use `apt` or `dnf`.
-
----
-
-### 3. `hostnamectl` — View System Hostname, OS, and Virtualization
-
-- **Permissions:** Normal user to view; `sudo` required to change hostname (`sudo hostnamectl set-hostname <name>`).
-- **Distro Difference:** Same on both Ubuntu/Debian and RHEL/Rocky Linux (both use `systemd`).
+### Navigate the Filesystem
 
 ```bash
-hostnamectl
+# Print current directory, list contents, and navigate
+pwd
+ls -la
+cd /var/log
+pwd
 ```
 
-**Expected Output:**
-
+Expected output format:
 ```text
- Static hostname: app-server-01
-       Icon name: computer-vm
-         Chassis: vm
-      Machine ID: 8a1f3c4e9b2d41e09f11223344556677
-         Boot ID: 3d7a9c114e2b45a18899001122334455
-  Virtualization: kvm
-Operating System: Ubuntu 24.04.1 LTS
-          Kernel: Linux 6.8.0-45-generic
-    Architecture: x86-64
+/home/ec2-user
+total 12
+drwx------. 3 ec2-user ec2-user  74 <Month> <Day> <Time> .
+drwxr-xr-x. 3 root     root      22 <Month> <Day> <Time> ..
+-rw-------. 1 ec2-user ec2-user ... .bash_history
+...
+/var/log
 ```
 
-**What it means:** Shows in one place that this machine is a KVM virtual machine (common on AWS EC2 Nitro instances), running Ubuntu 24.04.1 LTS on kernel 6.8.0.
+**Key Flags & Distro Differences:**
+
+| Flag / Difference | Details |
+|-------------------|---------|
+| `uname -r` | Prints only the kernel release version |
+| `ls -l` | Long listing format (permissions, owner, size, timestamp) |
+| `ls -a` | Includes hidden files starting with `.` (e.g., `.ssh`, `.bashrc`) |
+| `ls -lh` | Human-readable file sizes (`K`, `M`, `G`) |
+| `cd ~` or `cd` | Jumps directly back to your home directory |
+| `cd ..` | Moves one directory level up |
+| **AL2023 vs. Ubuntu** | Default SSH user is `ec2-user` on AL2023 and `ubuntu` on Ubuntu; package managers are `dnf` (AL2023) vs. `apt` (Ubuntu) |
 
 ---
 
-### 4. `lscpu` and `free -h` — Check CPU and Memory Resources
+## 5. AWS EC2 Practical
 
-- **Permissions:** Normal user.
-- **Important Options:**
-  - `free -h`: `-h` prints human-readable units (`Gi`, `Mi`) instead of raw kilobytes.
-- **Distro Difference:** Identical on Ubuntu/Debian and RHEL/Rocky Linux.
+> 🖥️ **Connect to your EC2 first:**
+> ```powershell
+> # From Windows PowerShell
+> ssh -i "your-key.pem" ec2-user@your-ec2-public-ip
+> # Ubuntu: replace ec2-user with ubuntu
+> ```
 
+### Exercise 1: Verify Your Cloud Server Identity
+1. Run `whoami` and `hostname` to confirm which user and private EC2 host you are logged into.
 ```bash
-lscpu | grep -E "Architecture|CPU\(s\)|Model name"
-free -h
+whoami
+hostname
 ```
-
-**Expected Output:**
-
+Expected output format:
 ```text
-Architecture:                         x86_64
-CPU(s):                               2
-Model name:                           AMD EPYC 7R13 Processor
-
-               total        used        free      shared  buff/cache   available
-Mem:           3.8Gi       620Mi       2.1Gi        12Mi       1.1Gi       3.0Gi
-Swap:             0B          0B          0B
+ec2-user
+ip-<private-ip>.<region>.compute.internal
 ```
+*Teaches:* How EC2 assigns default non-root users and private DNS hostnames.
 
-**What it means:** The server has 2 vCPUs and 3.8 GiB of RAM, with 3.0 GiB actually `available` for new processes (Linux uses idle RAM for disk `buff/cache` to speed up reads, and frees it automatically when apps need memory).
-
----
-
-### 5. `uptime` and `id` — Check System Uptime, Load, and User Identity
-
-- **Permissions:** Normal user.
-- **Distro Difference:** Identical across all distributions.
-
+### Exercise 2: Compare Kernel vs. Distribution Info
+1. Print the kernel version, then inspect `/etc/os-release` to see the distro layer built around it.
 ```bash
-uptime
-id
+uname -r
+grep -E "^(NAME|VERSION)=" /etc/os-release
 ```
-
-**Expected Output:**
-
+Expected output format:
 ```text
- 14:22:08 up 42 days,  3:15,  1 user,  load average: 0.18, 0.24, 0.21
-uid=1000(ubuntu) gid=1000(ubuntu) groups=1000(ubuntu),27(sudo)
+6.1.<patch>.amzn2023.x86_64
+NAME="Amazon Linux"
+VERSION="2023"
 ```
+*Teaches:* Separating the Linux kernel version (`uname -r`) from the OS distribution metadata.
 
-**What it means:**
-- `up 42 days`: The server has been running continuously for 42 days without rebooting; the 1-, 5-, and 15-minute load averages (`0.18, 0.24, 0.21`) are well below 2.0 (healthy for a 2-vCPU machine).
-- `id`: You are logged in as normal user `ubuntu` (`uid=1000`), not `root` (`uid=0`), and belong to the `sudo` group (on RHEL/Rocky Linux, the equivalent admin group is `wheel`).
-
----
-
-### 6. Checking Installed Packages and Updates (Distro-Specific)
-
-When checking OS updates or verifying whether a tool is installed, commands differ by distribution family:
-
-- **Permissions:** Listing/querying usually works as a normal user; refreshing package indexes or installing packages requires `sudo`.
-
+### Exercise 3: Navigate Standard Linux Directories
+1. Move to the root directory `/`, list its folders, visit `/etc` (configs), and return home.
 ```bash
-# Ubuntu / Debian (normal user to list; sudo to update index)
-sudo apt update
-apt list --upgradable
-
-# RHEL / Rocky Linux / Amazon Linux 2023 (normal user to check; sudo to install)
-dnf check-update
+cd /
+ls
+cd /etc
+pwd
+cd ~
+pwd
 ```
-
-**Expected Output (Ubuntu):**
-
+Expected output format:
 ```text
-Listing... Done
-openssl/noble-updates 3.0.13-0ubuntu3.4 amd64 [upgradable from: 3.0.13-0ubuntu3.1]
+bin  boot  dev  etc  home  lib  lib64  media  mnt  opt  proc  root  run  sbin  srv  sys  tmp  usr  var
+/etc
+/home/ec2-user
+```
+*Teaches:* Absolute paths (`/etc`), root directory layout, and returning to `$HOME` (`~`).
+
+### Exercise 4: Inspect Hidden Files in Your Home Directory
+1. List all hidden files and verify your SSH authorized keys directory exists.
+```bash
+ls -la ~
+ls -la ~/.ssh
+```
+Expected output format:
+```text
+total 8
+drwx------. 2 ec2-user ec2-user 29 <Month> <Day> <Time> .
+drwx------. 3 ec2-user ec2-user 74 <Month> <Day> <Time> ..
+-rw-------. 1 ec2-user ec2-user ... authorized_keys
+```
+*Teaches:* How hidden dotfiles work and where EC2 stores your SSH public key (`~/.ssh/authorized_keys`).
+
+### Cleanup (Avoid AWS Charges)
+1. Exit the SSH session cleanly when finished:
+```bash
+exit
+```
+2. In the **AWS EC2 Console**, stop or terminate your test instance if you no longer need it (`t2.micro`/`t3.micro` instances incur hourly charges once Free Tier limits are exceeded).
+
+---
+
+## 6. Real-World DevOps Usage
+
+- **Web & App Hosting:** Production servers run **Nginx**, **Apache**, or backend APIs on Ubuntu or Amazon Linux EC2 instances behind load balancers.
+- **Containerization:** **Docker** and **Kubernetes** nodes rely directly on Linux kernel features (namespaces and cgroups) to isolate containers.
+- **CI/CD Runners:** **Jenkins** agents and **GitHub Actions** self-hosted runners execute builds, tests, and deployments on headless Linux VMs.
+- **Configuration Management:** **Ansible** connects over SSH (just like you did) to configure hundreds of Linux servers simultaneously.
+
+---
+
+## 7. Troubleshooting
+
+| Error / Problem | Cause | Fix |
+|----------------|-------|-----|
+| `Permission denied (publickey)` | Wrong username (`ec2-user` vs `ubuntu`) or wrong `.pem` key file | Use `ec2-user` for AL2023, `ubuntu` for Ubuntu, and verify the key pair matches the instance |
+| `Connection timed out` on SSH | EC2 Security Group blocks port `22` or instance has no public IP | Add an Inbound Rule for TCP port `22` from **My IP** in the EC2 Security Group |
+| `UNPROTECTED PRIVATE KEY FILE` (Windows/WSL) | `.pem` file permissions are too open | On PowerShell/Windows, restrict file inheritance to your user; on Linux/WSL run `chmod 400 your-key.pem` |
+| `cd: /some/dir: No such file or directory` | Typo in path or missing leading `/` for an absolute path | Check spelling with `ls` and verify whether you meant `/path` (absolute) or `./path` (relative) |
+
+---
+
+## 8. Interview Questions
+
+**Beginner:**
+1. Q: What is the difference between the Linux kernel and a Linux distribution?
+   A: The kernel is the core component managing hardware, processes, and memory; a distribution packages that kernel with system utilities, libraries, and a package manager (like `dnf` or `apt`) to create a usable OS.
+
+2. Q: Why do cloud providers and DevOps teams prefer Linux over GUI-based operating systems?
+   A: Linux is open-source (no licensing fees), lightweight without a GUI, highly stable, and built around CLI automation and SSH management.
+
+3. Q: What is the default SSH username for Amazon Linux 2023 vs. Ubuntu on AWS EC2?
+   A: `ec2-user` for Amazon Linux 2023 and `ubuntu` for Ubuntu.
+
+**Intermediate:**
+4. Q: You SSH into a new EC2 instance to debug an application, and the engineer before you didn't document the OS. How do you quickly check the distro, kernel, and current path?
+   A: Run `cat /etc/os-release` for the distribution, `uname -a` for the kernel and architecture, and `pwd` / `whoami` to confirm your location and user.
+
+5. Q: Why does `ls` not show `.ssh` or `.bashrc` by default, and how do you view them?
+   A: Files and directories starting with a dot (`.`) are hidden by convention in Linux; use `ls -a` or `ls -la` to display them.
+
+---
+
+## 9. Quick Revision
+
+| Concept | Key Point |
+|---------|-----------|
+| Linux Kernel | Core bridge between hardware and software |
+| Linux Distro | Kernel + user-space tools + package manager (e.g., AL2023, Ubuntu) |
+| Amazon Linux 2023 | AWS-optimized distro; default user `ec2-user`, uses `dnf` |
+| Ubuntu | Popular Debian-based distro; default user `ubuntu`, uses `apt` |
+| Shell (`bash`) | Command-line interpreter used to control Linux over SSH |
+
+**Must-remember commands:**
+```bash
+whoami                  # Check current logged-in user
+uname -a                # View kernel version and architecture
+cat /etc/os-release     # Check Linux distribution details
+pwd                     # Print current directory path
+ls -la                  # List all files including hidden ones
+cd /path/to/dir         # Change directory
 ```
 
-**What it means:** Shows packages with available security or bugfix updates so you can review changes before upgrading.
-
 ---
-
-## Real-World DevOps Use Cases
-
-### Scenario 1: Selecting AMIs and Automating Mixed-Distro Fleets on AWS EC2
-
-In AWS, when you launch an EC2 instance, you pick an **AMI (Amazon Machine Image)**—often Ubuntu LTS, Amazon Linux 2023, or Rocky Linux.
-
-- **Challenge:** A company runs web services on **Ubuntu 24.04 LTS** (default user: `ubuntu`, package tool: `apt`) while its legacy database team runs **Rocky Linux 9** (default user: `rocky`, package tool: `dnf`).
-- **How Linux Knowledge Applies:** An automated Ansible playbook or cloud-init bootstrap script cannot hardcode `apt install nginx`. Instead, engineers check `/etc/os-release` (or Ansible facts like `ansible_os_family`) to run `apt` on Debian-family nodes and `dnf` on RHEL-family nodes, and verify `uname -m` so architecture-specific binaries (`amd64` vs `arm64` for AWS Graviton) download the right build.
-
-### Scenario 2: Troubleshooting Container Behavior vs. Host Kernel Limits
-
-A DevOps team deploys a Node.js microservice inside a minimal **Alpine Linux** Docker container on an **Ubuntu** Kubernetes worker node.
-
-- **Challenge:** Developers ask why upgrading the container base image from Alpine 3.18 to Alpine 3.20 did not change `uname -r`, and why a container hit an out-of-memory kill even though the node had free RAM.
-- **How Linux Knowledge Applies:** Containers share the **host node's Linux kernel** (`uname -r` always matches the Kubernetes worker node), while bringing only their own user-space tools and C library. The Linux kernel's **cgroups** enforced the pod's memory limit independently of total host RAM. Understanding **kernel vs. OS user space** tells engineers immediately whether an issue belongs in the Dockerfile or on the host node's kernel configuration.
-
----
-
-## Troubleshooting
-
-### 1. `apt: command not found` or `dnf: command not found`
-
-- **Why it happens:** You logged into a server assuming it was Ubuntu when it is actually Rocky Linux/Amazon Linux (or vice versa), or you are inside a minimal Alpine container (`apk`).
-- **How to investigate:**
-  ```bash
-  cat /etc/os-release
-  ```
-- **How to fix safely:** Use the matching package manager for the `ID` / `ID_LIKE` reported (`apt` for Debian/Ubuntu, `dnf` for RHEL/Rocky/Amazon Linux 2023, `apk` for Alpine).
-
-### 2. `Permission denied` or `Could not open lock file` when inspecting or updating the system
-
-- **Why it happens:** You are logged in as an unprivileged user (`uid=1000`) and tried to modify system directories (`/etc`, `/var/lib/apt`, `/usr/local/bin`) or run package installations without `sudo`.
-- **How to investigate:**
-  ```bash
-  id
-  ```
-  Verify you belong to `sudo` (Ubuntu/Debian) or `wheel` (RHEL/Rocky).
-- **How to fix safely:** Prefix only the specific administrative command with `sudo` (for example, `sudo apt update`), rather than switching to a permanent `root` shell or loosening file permissions with `chmod 777`.
-
-### 3. `Exec format error` or `cannot execute binary file`
-
-- **Why it happens:** You downloaded a binary or pulled a container image built for `x86_64` (`amd64`) onto an `aarch64` (`arm64`) server such as an AWS Graviton EC2 instance (or vice versa).
-- **How to investigate:**
-  ```bash
-  uname -m
-  file /path/to/binary
-  ```
-- **How to fix safely:** Download the binary or container image built for the exact architecture reported by `uname -m`.
-
-### 4. Security patch applied, but old kernel is still active
-
-- **Why it happens:** Updating a Linux kernel package installs the new kernel alongside the old one on `/boot`, but the running kernel in RAM stays active until a reboot (unless live patching is configured).
-- **How to investigate:**
-  - Compare `uname -r` (running kernel) with the newest installed kernel (`ls /boot/vmlinuz*` or check `/var/run/reboot-required` on Ubuntu; `dnf needs-restarting -r` on RHEL/Rocky).
-- **How to fix safely:** Schedule a rolling reboot during a maintenance window (drain traffic from load balancer or Kubernetes node first, reboot, then verify `uname -r`).
-
----
-
-## Best Practices
-
-1. **Follow Least Privilege:** Log in as a normal user (e.g., `ubuntu`, `ec2-user`, `rocky`) and use `sudo` only for administrative actions. Disable direct SSH login for `root` in production (`PermitRootLogin no`).
-2. **Stick to LTS / Enterprise Releases in Production:** Use Long Term Support releases (Ubuntu LTS, Debian Stable, RHEL, Rocky Linux) rather than short-lived bleeding-edge releases so you get predictable security patches without surprise breaking changes.
-3. **Keep Systems Patched Safely:** Regularly apply security updates (`sudo apt update && sudo apt upgrade` or `sudo dnf upgrade --security`) in staging first, then roll out to production.
-4. **Never Run `chmod 777` or Disable Firewalls/SELinux as a "Fix":** If an app fails due to permissions or SELinux/AppArmor denials, read the audit/system logs and grant only the exact permissions required.
-5. **Avoid Copy-Pasting Untrusted `curl | sudo bash` Scripts in Production:** Always inspect scripts, verify checksums/signatures, and install software from official distro repositories or vetted packages.
-6. **Use Headless Server Editions:** Production Linux servers should not have a graphical desktop environment (GUI) installed—a GUI wastes CPU/RAM and increases the security attack surface.
-
----
-
-## Interview Preparation
-
-### Q1. What is the difference between the Linux kernel and a Linux distribution?
-**Answer:** The **Linux kernel** is only the core component that manages hardware resources (CPU scheduling, memory, storage, networking, and system calls). A **Linux distribution** (such as Ubuntu or Rocky Linux) bundles the Linux kernel together with GNU utilities, `systemd`, system libraries, configuration files, and a package manager into a complete, usable operating system.
-
-### Q2. Why does Linux dominate cloud platforms and DevOps infrastructure?
-**Answer:** Linux has no per-instance licensing fees, uses minimal memory/CPU without a GUI, offers strong multi-user permissions and stability, supports automation cleanly through CLI and plain-text config files, and provides native kernel features (**namespaces** and **cgroups**) that make containers and Kubernetes possible.
-
-### Q3. How does a user application communicate with hardware in Linux?
-**Answer:** Applications run in unprivileged **User Space** and cannot access hardware directly. When an app needs to read a file or open a network socket, it calls a standard library function that triggers a **system call (syscall)** into **Kernel Space**. The Linux kernel validates permissions, performs the hardware operation via device drivers, and returns the result safely to User Space.
-
-### Q4. (Scenario) You SSH into an unfamiliar AWS EC2 instance and need to install `nginx`, but `apt` fails with `command not found`. What do you do?
-**Answer:** First, identify the distribution by running `cat /etc/os-release`. If `ID` or `ID_LIKE` shows `rhel`, `rocky`, `centos`, or `amzn` (Amazon Linux), the server uses RPM packages managed by `dnf` (or `yum` on older releases). I would verify my `sudo` privileges with `id`, then run `sudo dnf install -y nginx` instead of `apt`.
-
-### Q5. (Scenario) A developer updates an Ubuntu Docker container image, runs `uname -r` inside the container, and notices the kernel version did not change. They think the container image update failed. How do you explain this?
-**Answer:** Unlike virtual machines, Linux containers do not include their own kernel—they share the host machine's Linux kernel and isolate only User Space processes using namespaces and cgroups. Running `uname -r` inside a container reports the **host's** kernel version. To verify the container image actually updated, check `/etc/os-release` or the installed package versions inside the container instead.
-
----
-
-## Quick Revision
-
-### Key Takeaways
-
-- **Linux** = the open-source kernel created by Linus Torvalds in 1991 (GPLv2).
-- **Distribution** = Linux kernel + GNU tools + `systemd` + package manager + default configs.
-- **User Space vs. Kernel Space** = apps never touch hardware directly; they ask the kernel through **system calls**.
-- **Two main enterprise server families:** Debian/Ubuntu (`.deb`, `apt`) and RHEL/Rocky/Amazon Linux (`.rpm`, `dnf`).
-- **Containers share the host Linux kernel**, while VMs/EC2 instances run their own kernels.
-
-### Essential Commands Cheat Sheet
-
-| Command | Purpose | Needs `sudo`? | Distro Notes |
-| :--- | :--- | :--- | :--- |
-| `uname -a` | Show kernel version, hostname, architecture | No | Universal |
-| `cat /etc/os-release` | Identify exact Linux distribution & family | No | Universal |
-| `hostnamectl` | Show hostname, OS, kernel, virtualization type | No (view) / Yes (set) | `systemd` distros |
-| `lscpu` | Show CPU count, architecture, and model | No | Universal |
-| `free -h` | Show RAM and swap usage in human units | No | Universal |
-| `uptime` | Show uptime and 1/5/15-min load averages | No | Universal |
-| `id` | Show current UID, GID, and groups (`sudo`/`wheel`) | No | Universal |
-| `sudo apt update` | Refresh package index | Yes | Ubuntu / Debian |
-| `dnf check-update` | Check available package updates | No (check) / Yes (upgrade) | RHEL / Rocky / Amazon Linux 2023 |
-
-### What to Remember for Real DevOps Work
-
-- Always check `/etc/os-release` and `uname -m` before running install scripts on an unfamiliar server.
-- Never work as `root` day-to-day; use a normal user with `sudo` and keep production servers minimal (no GUI).
-- Kernel updates require a controlled reboot (or live-patching) to take effect, while most user-space service configs only need a service reload or restart.
+*Topic 01 of 20 | Linux Fundamentals for DevOps*

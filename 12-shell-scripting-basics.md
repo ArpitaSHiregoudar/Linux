@@ -1,505 +1,298 @@
-# Shell Scripting Basics: Automating Linux from the Command Line
-
-A practical guide to writing safe, reliable Bash scripts for everyday Linux administration, AWS cloud automation, and DevOps workflows.
-
----
-
-## What is it?
-
-When you open a Linux terminal and type commands like `ls`, `mkdir`, or `systemctl status nginx`, a program called a **shell** reads your commands and asks the Linux operating system to run them. **Shell scripting** simply means saving a list of those commands into a plain text file so Linux can run them automatically from top to bottom, with added logic like decisions (`if/else`) and repetition (`loops`).
-
-### Real-World Analogy
-
-Imagine you own a coffee shop. On day one, you verbally tell a new barista every single step: *"Grind the beans, boil the water, pour into a cup, add milk, hand it to the customer."* Doing that for every single order is exhausting and error-prone. Instead, you write down a **standard recipe card** once. Whenever an order comes in, the barista just follows the recipe card step by step.
-
-A **shell script** is that recipe card for Linux. You write the steps once, test them, and let the system execute them reliably every time.
-
-### Important Technical Terms
-
-| Term | Plain-English Meaning |
-| :--- | :--- |
-| **Shell** | A command-line interpreter that sits between you and the Linux kernel, translating typed commands into system actions. |
-| **Bash** | *Bourne Again SHell* — the default and most widely used shell on Linux distributions (Ubuntu, Debian, RHEL, Rocky Linux, Amazon Linux). |
-| **Shebang (`#!`)** | The very first line of a script (e.g., `#!/usr/bin/env bash`) that tells Linux which program should run the file. |
-| **Standard Streams** | Three built-in data channels for every command: **stdin (`0`)** for input, **stdout (`1`)** for normal output, and **stderr (`2`)** for error messages. |
-| **Exit Code** | A number (`0` to `255`) returned when a command finishes. `0` means success; any non-zero number means an error occurred. |
-| **Subshell** | A child shell process spawned to execute a script or command block without polluting your current terminal session's variables. |
+# Shell Scripting Basics
+> Automate repetitive Linux tasks, server checks, and DevOps workflows using reusable Bash scripts and cron jobs.
 
 ---
 
-## Why is it needed?
-
-Typing commands manually works when you manage one server once a month. In real Linux and DevOps environments, manual work breaks down quickly:
-
-* **Eliminates Repetitive Work:** Tasks like rotating logs, backing up databases, or checking disk space across 50 servers would take hours manually. A script runs in seconds.
-* **Prevents Human Error:** Forgetting one flag in a manual `tar` or `rsync` command can break a backup or delete the wrong folder. Scripts execute the exact same tested commands every time.
-* **Powers Cloud & CI/CD Automation:** Cloud platforms like AWS EC2 use shell scripts (via **EC2 User Data**) to install software and configure servers automatically at boot. CI/CD pipelines (GitHub Actions, Jenkins, GitLab CI) rely heavily on Bash scripts to build, test, and deploy applications.
-* **Connects Linux Tools Together:** Bash acts as the "glue" between system utilities (`grep`, `awk`, `systemctl`, `curl`, `aws` CLI) without needing to install Python or Go on minimal servers.
+## 1. Introduction
+- A **shell script** is a plain text file containing Linux commands executed sequentially by a shell (usually **Bash**).
+- Instead of typing commands manually every time, you store them in a `.sh` file and run it with one command.
+- Scripts support **variables, conditionals (`if/else`), loops, functions, and exit codes** to make decisions automatically.
+- **Analogy:** If single Linux commands are individual cooking steps, a shell script is the written recipe card anyone (or a timer like `cron`) can follow consistently.
 
 ---
 
-## How does it work?
+## 2. Why Is It Needed?
+- **Eliminates human error:** Manual server setups and deployments miss steps; scripts execute the exact same logic every time.
+- **Saves engineering time:** Turns 15-minute multi-command routines (backups, log cleanup, health checks) into a 1-second execution.
+- **Enables CI/CD & cloud automation:** EC2 User Data, Jenkins build steps, and Docker entrypoints rely heavily on shell scripts.
+- **Unattended scheduling:** Paired with `cron`, scripts monitor disk space, rotate logs, or verify services 24/7 without manual login.
 
-When you run a shell script, the Linux kernel and the Bash interpreter follow a clear sequence:
+---
 
-1. **You create a text file** containing a shebang line at the top and valid Bash commands below it (for example, `backup.sh`).
-2. **You make the file executable** using `chmod +x backup.sh` (or run it explicitly via `bash backup.sh`).
-3. **The Linux kernel reads the first two bytes (`#!`)** when you execute `./backup.sh`. It looks up the interpreter path listed after `#!`.
-4. **A new Bash process (subshell) is started** and handed the script file.
-5. **Bash parses and executes line by line:** it expands variables, runs command substitutions, follows `if/else` branches and loops, connects commands with pipes (`|`), and sends output to files or the terminal.
-6. **The script finishes and returns an exit code** (`0` for success, non-zero for failure) back to your terminal, cron daemon, or CI/CD runner.
+## 3. How It Works
+1. You write commands in a `.sh` file starting with a **shebang** (`#!/usr/bin/env bash` or `#!/bin/bash`) on line 1.
+2. You grant execute permission (`chmod +x script.sh`) so the kernel treats it as a runnable program.
+3. When executed (`./script.sh`), the Linux kernel reads the shebang, spawns the specified shell interpreter (`/bin/bash`), and runs lines top-to-bottom.
+4. Each command returns an **exit code** (`0` = success, `1-255` = failure), which `if` statements and CI pipelines inspect to decide the next step.
 
-```mermaid
-flowchart LR
-    A["Run ./deploy.sh"] --> B["Kernel reads Shebang #!/usr/bin/env bash"]
-    B --> C["Spawns Bash Subshell"]
-    C --> D["Parses Variables, Conditionals, Loops"]
-    D --> E["Executes Commands & Redirections"]
-    E --> F["Returns Exit Code 0 or Non-Zero"]
+```
+./deploy.sh ──▶ Kernel reads #!/bin/bash ──▶ Spawns Bash ──▶ Runs line-by-line
+                                                                    │
+                                            Exit Code 0 (Success) ◀─┴─▶ Exit Code != 0 (Fail)
 ```
 
 ---
 
-## Important Concepts
+## 4. Important Commands
 
-### 1. The Shebang and Comments
+| Command / Syntax | What it does | Needs sudo? |
+|---|---|---|
+| `#!/usr/bin/env bash` | Shebang telling the kernel to run the script with Bash | No |
+| `chmod +x script.sh` | Makes a script file executable | No (unless root-owned) |
+| `bash -n script.sh` | Checks script syntax without executing commands | No |
+| `bash -x script.sh` | Runs script in debug mode, printing each command as it runs | No |
+| `echo $?` | Prints the exit code of the last executed command | No |
+| `set -euo pipefail` | Exits on errors, unset variables, or failed piped commands | No |
+| `crontab -e` | Edits the current user's scheduled cron jobs | No (Yes for `/etc/crontab`) |
+| `crontab -l` | Lists the current user's scheduled cron jobs | No |
 
-Always start Bash scripts with a shebang on **line 1** with no leading spaces. Anything starting with `#` on later lines is a comment ignored by Bash.
-
-* `#!/bin/bash` — Points directly to `/bin/bash`. Common on RHEL/Rocky Linux and Ubuntu.
-* `#!/usr/bin/env bash` — Searches your `PATH` for `bash`. More portable across Linux, macOS, and minimal containers where `bash` might live in `/usr/local/bin/bash`.
-
-> **Ubuntu/Debian vs. RHEL/Rocky Note:** Never use `#!/bin/sh` if your script uses Bash features like `[[ ... ]]` or arrays. On RHEL/Rocky Linux, `/bin/sh` is a symlink to `bash`, so Bash syntax works accidentally. On Ubuntu/Debian, `/bin/sh` points to `dash` (a stricter POSIX shell), which will crash on Bash-specific syntax.
-
-### 2. Variables and Quoting
-
-Variables store text or numbers. **Do not put spaces around `=`** when assigning a variable. Always wrap variable expansions in double quotes (`"$VAR"`) to prevent spaces or empty values from breaking your commands.
-
+### Shebang, Variables & Permissions
 ```bash
-#!/usr/bin/env bash
-
-APP_NAME="billing-api"
-PORT=8080
-readonly ENV="production"   # Cannot be overwritten later
-
-echo "Starting $APP_NAME on port ${PORT} in ${ENV}"
+# Make a script executable and check syntax before running
+chmod +x healthcheck.sh
+bash -n healthcheck.sh
+./healthcheck.sh
+```
+Expected output:
+```text
+Checking service status on ip-172-31-10-25...
+Status: OK
 ```
 
-**Special Built-in Variables:**
-
-| Variable | Meaning | Example Use |
-| :--- | :--- | :--- |
-| `$0` | Name of the script itself | Usage help messages |
-| `$1`, `$2` | First and second arguments passed to the script | `./deploy.sh prod us-east-1` |
-| `$#` | Total number of arguments passed | Checking if required args exist |
-| `"$@"` | All arguments, safely preserving spaces in each | Forwarding args to another tool |
-| `$?` | Exit code of the previous command | Checking if the last step failed |
-
-### 3. Command Substitution
-
-Command substitution captures the output of a command and stores it in a variable or passes it into another command. Always use `$(...)` instead of legacy backticks (`` `...` ``), because `$(...)` is easier to read and nest.
-
+### Exit Codes & Debugging
 ```bash
-CURRENT_DATE=$(date +"%Y-%m-%d")
-HOSTNAME_SHORT=$(hostname -s)
-LOG_FILE="/var/log/backup-${HOSTNAME_SHORT}-${CURRENT_DATE}.log"
+# Run a command, inspect its exit code, or trace script execution
+ls /nonexistent_dir
+echo $?
+bash -x healthcheck.sh
+```
+Expected output:
+```text
+ls: cannot access '/nonexistent_dir': No such file or directory
+2
++ HOST=ip-172-31-10-25
++ echo 'Checking service status on ip-172-31-10-25...'
+Checking service status on ip-172-31-10-25...
 ```
 
-### 4. Exit Codes and Strict Mode (`set -euo pipefail`)
-
-Every command reports whether it worked via an exit code (`0` = success, `1–255` = failure). By default, Bash ignores failed commands and keeps running the next line—which is dangerous in production scripts.
-
-Adding `set -euo pipefail` at the top makes your script fail fast:
-
-* `set -e` — Exit immediately if any command returns a non-zero exit code.
-* `set -u` — Treat unset (undefined) variables as an error instead of expanding to empty text.
-* `set -o pipefail` — Make a pipeline (`cmd1 | cmd2`) fail if *any* command in the pipe fails, not just the last one.
-
-### 5. Conditionals (`if / elif / else`)
-
-Use `[[ ... ]]` in Bash for tests. Always leave spaces inside the brackets (`[[` and `]]`).
-
+### Cron Automation
 ```bash
+# List scheduled jobs for the current user
+crontab -l
+```
+Expected output:
+```text
+# Run disk check every day at 02:00 AM
+0 2 * * * /home/ec2-user/disk_check.sh >> /home/ec2-user/disk.log 2>&1
+```
+
+### Key Flags, Variables & OS Differences
+
+| Item | Meaning |
+|---|---|
+| `$1`, `$2`, `$@` | First argument, second argument, all arguments passed to script/function |
+| `$?` | Exit status of the previous command (`0` = success, non-zero = error) |
+| `-e` / `-d` / `-f` | Test flags: path exists / is directory / is regular file (`[ -f file ]`) |
+| `-eq` / `-gt` / `-lt` | Numeric comparisons in `[ ... ]` (equal / greater than / less than) |
+| `set -euo pipefail` | `-e` exit on error, `-u` fail on unset var, `-o pipefail` catch pipe failures |
+
+- **Amazon Linux 2023 vs Ubuntu:**
+  - `/bin/sh` points to `bash` on Amazon Linux 2023, but points to `dash` on Ubuntu—always use `#!/usr/bin/env bash` or `#!/bin/bash` so Bash features (`[[ ]]`, arrays, `pipefail`) work identically.
+  - The cron daemon package/service is `cronie` (`crond.service`) on Amazon Linux 2023 (`dnf install cronie` if missing on minimal AMIs) and `cron` (`cron.service`) on Ubuntu.
+
+---
+
+## 5. AWS EC2 Practical
+
+> 🖥️ **Connect to your EC2 first:**
+> ```powershell
+> # From Windows PowerShell
+> ssh -i "your-key.pem" ec2-user@your-ec2-public-ip
+> # Ubuntu: replace ec2-user with ubuntu
+> ```
+
+### Exercise 1: Shebang, Variables & Permissions
+1. Create a working directory and write a script using `cat << 'EOF'`:
+```bash
+mkdir -p ~/scripts && cd ~/scripts
+cat << 'EOF' > sys_info.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONFIG_FILE="/etc/nginx/nginx.conf"
-
-if [[ -f "$CONFIG_FILE" ]]; then
-  echo "Config found: $CONFIG_FILE"
-elif [[ -d "/etc/nginx" ]]; then
-  echo "Directory exists, but nginx.conf is missing."
-  exit 1
-else
-  echo "Nginx does not appear to be installed."
-  exit 1
-fi
+APP_ENV="${1:-dev}"
+HOST=$(hostname)
+echo "Environment: $APP_ENV | Host: $HOST | User: $USER"
+EOF
 ```
-
-**Common Test Operators:**
-
-| Category | Operator | Meaning |
-| :--- | :--- | :--- |
-| **Files** | `-f "$path"` | True if file exists and is a regular file |
-| **Files** | `-d "$path"` | True if directory exists |
-| **Files** | `-r "$path"` / `-w "$path"` | True if readable / writable |
-| **Strings** | `-z "$str"` / `-n "$str"` | True if string is empty / non-empty |
-| **Strings** | `"$a" == "$b"` / `"$a" != "$b"` | String equality / inequality |
-| **Numbers** | `-eq`, `-ne`, `-gt`, `-lt`, `-ge`, `-le` | Equal, not equal, greater, less, greater-or-equal, less-or-equal |
-
-### 6. Loops (`for` and `while`)
-
-Use `for` loops when iterating over a known list of items (servers, files, arguments), and `while` loops when reading lines from a file or waiting for a condition.
-
+2. Make it executable and run it with an argument:
 ```bash
-# For loop over a list of services
-for service in nginx postgresql redis; do
-  echo "Checking $service..."
-  systemctl is-active --quiet "$service" && echo "$service is running" || echo "$service is DOWN"
-done
-
-# While loop reading a file line by line safely
-while IFS= read -r server; do
-  [[ -z "$server" || "$server" == \#* ]] && continue
-  echo "Pinging $server..."
-  ping -c 1 -W 2 "$server" >/dev/null && echo "OK: $server" || echo "FAIL: $server"
-done < servers.txt
+chmod +x sys_info.sh
+./sys_info.sh prod
 ```
-
-### 7. Functions
-
-Functions group reusable logic into named blocks. Always use `local` for variables inside functions so they do not accidentally overwrite global variables.
-
-```bash
-log_info() {
-  local message="$1"
-  local timestamp
-  timestamp=$(date +"%Y-%m-%d %H:%M:%S")
-  echo "[$timestamp] [INFO] $message"
-}
-
-log_info "Starting application deployment"
-```
-
-### 8. Piping (`|`) and Redirection (`>`, `>>`, `2>`, `&>`)
-
-* **Piping (`|`)** sends the standard output (`stdout`) of one command directly into the standard input (`stdin`) of the next command.
-* **Redirection** sends input or output to files instead of the screen.
-
-| Syntax | What It Does |
-| :--- | :--- |
-| `cmd > file.txt` | Redirect `stdout` to `file.txt` (overwrites existing file) |
-| `cmd >> file.txt` | Append `stdout` to the end of `file.txt` |
-| `cmd 2> err.log` | Redirect `stderr` (errors) to `err.log` |
-| `cmd &> all.log` | Redirect both `stdout` and `stderr` to `all.log` (Bash shorthand) |
-| `cmd > /dev/null 2>&1` | Discard all output and errors silently (POSIX portable) |
-| `cmd < input.txt` | Feed `input.txt` into `cmd` as `stdin` |
-
----
-
-## Practical Linux Commands
-
-### 1. `chmod` — Grant Execute Permission
-
-Before running a script directly as `./script.sh`, the file needs execute (`x`) permission.
-
-* **Permissions needed:** Normal user (if you own the file); `sudo` for scripts placed in system directories like `/usr/local/bin/`.
-
-```bash
-chmod 750 deploy.sh
-ls -l deploy.sh
-```
-
-**Expected Output:**
-
+Expected output:
 ```text
--rwxr-x--- 1 devops devops 412 Nov 26 19:10 deploy.sh
+Environment: prod | Host: ip-172-31-xx-xx | User: ec2-user
 ```
+- **What this teaches:** Shebang usage, default variable fallback (`${1:-dev}`), command substitution (`$(...)`), and execute permissions.
 
-**What this means:** `750` gives the owner read/write/execute (`rwx`), the group read/execute (`r-x`), and everyone else no access (`---`).
-
-### 2. `bash` — Run, Validate Syntax, and Debug Scripts
-
-* **Permissions needed:** Normal user (unless commands inside the script require `sudo`/root).
-
+### Exercise 2: Functions, `if/else` & Exit Codes
+1. Write a script that checks if the SSH daemon (`sshd` or `ssh`) is active using a function and returns a clear exit code:
 ```bash
-# Check syntax without executing any commands
-bash -n deploy.sh
-
-# Run with execution tracing (prints every command after variable expansion)
-bash -x deploy.sh
-```
-
-**Expected Output (`bash -x`):**
-
-```text
-+ APP_NAME=billing-api
-+ echo 'Starting billing-api...'
-Starting billing-api...
-```
-
-**What this means:** Lines starting with `+` show the exact command and expanded variable values before Bash executes them—invaluable for debugging broken conditionals or empty variables.
-
-### 3. `command -v` — Verify Required Tools Exist
-
-Prefer `command -v` over `which` inside scripts because `command -v` is a POSIX shell built-in and behaves consistently across distros.
-
-* **Permissions needed:** Normal user.
-
-```bash
-command -v aws jq systemctl
-```
-
-**Expected Output:**
-
-```text
-/usr/local/bin/aws
-/usr/bin/jq
-/usr/bin/systemctl
-```
-
-**What this means:** Prints the path to each available binary and returns exit code `0`. If any command is missing, it returns a non-zero exit code, letting your script fail cleanly with a helpful message.
-
-### 4. `tee` — View Output and Write to a Log Simultaneously
-
-* **Permissions needed:** Normal user for user-owned directories; `sudo tee` when writing to root-owned paths like `/var/log/` or `/etc/`.
-
-```bash
-./healthcheck.sh | tee -a /tmp/healthcheck.log
-```
-
-**Expected Output:**
-
-```text
-[2026-11-26 19:15:02] [INFO] Disk usage on /: 42% (OK)
-[2026-11-26 19:15:02] [INFO] Service nginx is active
-```
-
-**What this means:** You see the output live in your terminal *and* `-a` appends the exact same text to `/tmp/healthcheck.log`.
-
-### 5. `grep`, `awk`, and `wc` — Process Command Output in Pipelines
-
-* **Permissions needed:** Normal user for user files; `sudo` when reading protected system logs.
-
-> **Distro Difference (Logs & Packages):**
-> * **Ubuntu/Debian:** System logs are typically in `/var/log/syslog` and auth logs in `/var/log/auth.log`. Install tools with `sudo apt update && sudo apt install -y jq shellcheck`.
-> * **RHEL/Rocky Linux:** System logs are in `/var/log/messages` and auth logs in `/var/log/secure`. Install tools with `sudo dnf install -y jq ShellCheck` (requires EPEL enabled for `ShellCheck`: `sudo dnf install -y epel-release`).
-
-```bash
-# Count failed SSH login attempts on Ubuntu/Debian (use /var/log/secure on RHEL/Rocky)
-sudo grep "Failed password" /var/log/auth.log | awk '{print $(NF-3)}' | sort | uniq -c | sort -nr | head -n 3
-```
-
-**Expected Output:**
-
-```text
-     48 203.0.113.19
-     15 198.51.100.44
-      3 192.0.2.81
-```
-
-**What this means:** `grep` filters failed SSH lines, `awk` extracts the source IP column, `sort | uniq -c | sort -nr` counts and ranks IPs from highest to lowest, and `head -n 3` shows the top 3 offending IPs.
-
-### 6. `shellcheck` — Static Analysis Linter for Scripts
-
-* **Permissions needed:** `sudo` to install; normal user to run.
-
-```bash
-shellcheck deploy.sh
-```
-
-**Expected Output (when an issue is found):**
-
-```text
-In deploy.sh line 8:
-rm -rf $BUILD_DIR/*
-       ^--------^ SC2086 (info): Double quote to prevent globbing and word splitting.
-```
-
-**What this means:** `shellcheck` catches unquoted variables, unused variables, bashisms in `#!/bin/sh` scripts, and common syntax traps before you run the script on a production server.
-
----
-
-## Real-World DevOps Use Cases
-
-### Scenario 1: AWS EC2 User Data Bootstrap Script (Multi-Distro)
-
-When launching an EC2 instance via Launch Templates or Terraform, **User Data** runs once at first boot as `root` to install dependencies, configure the web server, and publish a basic health endpoint.
-
-Because teams often run both Ubuntu and Rocky Linux/RHEL AMIs, detecting the OS package manager dynamically keeps one script compatible with both:
-
-```bash
+cat << 'EOF' > check_service.sh
 #!/usr/bin/env bash
-set -euo pipefail
+set -uo pipefail
 
-LOG_FILE="/var/log/user-data-bootstrap.log"
-exec > >(tee -a "$LOG_FILE") 2>&1
-
-log() {
-  echo "[$(date -u +"%Y-%m-%dT%H:%M:%SZ")] $1"
+check_svc() {
+  local svc_name="$1"
+  if systemctl is-active --quiet "$svc_name"; then
+    echo "[OK] $svc_name is running."
+    return 0
+  else
+    echo "[ALERT] $svc_name is NOT running." >&2
+    return 1
+  fi
 }
 
-log "Starting EC2 instance bootstrap..."
-
-if command -v apt-get >/dev/null 2>&1; then
-  log "Detected Debian/Ubuntu system"
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -y
-  apt-get install -y nginx curl jq
-  WEB_ROOT="/var/www/html"
-elif command -v dnf >/dev/null 2>&1; then
-  log "Detected RHEL/Rocky Linux system"
-  dnf install -y nginx curl jq
-  WEB_ROOT="/usr/share/nginx/html"
+# Amazon Linux uses sshd; Ubuntu uses ssh (fallback check)
+if systemctl list-unit-files | grep -q '^sshd.service'; then
+  check_svc "sshd"
 else
-  log "ERROR: Unsupported Linux distribution"
-  exit 1
+  check_svc "ssh"
 fi
-
-# Fetch Instance ID safely using AWS IMDSv2 token
-TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
-INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" "http://169.254.169.254/latest/meta-data/instance-id")
-
-echo "<h1>Healthy - Instance: ${INSTANCE_ID}</h1>" > "${WEB_ROOT}/index.html"
-
-systemctl enable --now nginx
-log "Bootstrap complete. Nginx is running."
+exit $?
+EOF
+chmod +x check_service.sh
+./check_service.sh
+echo "Exit code: $?"
 ```
+Expected output:
+```text
+[OK] sshd is running.
+Exit code: 0
+```
+- **What this teaches:** Defining functions with `local` variables, `if/else` branching, writing errors to `stderr` (`>&2`), and propagating exit codes.
 
-**Why this matters in AWS:** Using `exec > >(tee -a "$LOG_FILE") 2>&1` saves all startup logs to `/var/log/user-data-bootstrap.log` for later debugging, and using an **IMDSv2** token meets modern AWS EC2 security standards.
-
----
-
-### Scenario 2: Production Disk & Service Health Monitor (Cron-Ready)
-
-In production environments without heavy monitoring agents—or as a lightweight pre-check in auto-scaling/cron—DevOps engineers write health check scripts that inspect disk space and verify critical systemd services.
-
+### Exercise 3: Loops (`for` & `while`) for DevOps Checks
+1. Create a script that loops over critical directories and checks disk usage threshold:
 ```bash
+cat << 'EOF' > disk_monitor.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
 THRESHOLD=80
-SERVICES=("nginx" "sshd")
-EXIT_CODE=0
+PATHS=("/" "/tmp" "/var")
 
-check_disk() {
-  local mount_point="$1"
-  local usage
-  usage=$(df -P "$mount_point" | awk 'NR==2 {gsub("%", "", $5); print $5}')
-
-  if [[ "$usage" -ge "$THRESHOLD" ]]; then
-    echo "CRITICAL: Disk usage on $mount_point is ${usage}% (threshold: ${THRESHOLD}%)" >&2
-    EXIT_CODE=1
+for dir in "${PATHS[@]}"; do
+  USAGE=$(df -P "$dir" | awk 'NR==2 {gsub("%",""); print $5}')
+  if [ "$USAGE" -ge "$THRESHOLD" ]; then
+    echo "WARNING: $dir is at ${USAGE}% (threshold: ${THRESHOLD}%)"
   else
-    echo "OK: Disk usage on $mount_point is ${usage}%"
+    echo "OK: $dir is at ${USAGE}%"
   fi
-}
+done
+EOF
+chmod +x disk_monitor.sh
+./disk_monitor.sh
+```
+Expected output:
+```text
+OK: / is at 18%
+OK: /tmp is at 18%
+OK: /var is at 18%
+```
+- **What this teaches:** Iterating over arrays with `for` loops, parsing command output safely, and numeric comparisons (`-ge`).
 
-check_services() {
-  for svc in "${SERVICES[@]}"; do
-    if systemctl is-active --quiet "$svc"; then
-      echo "OK: Service $svc is active"
-    else
-      echo "CRITICAL: Service $svc is NOT running" >&2
-      EXIT_CODE=1
-    fi
-  done
-}
+### Exercise 4: Automate with Cron (and Clean Up)
+1. Verify the cron daemon is running (`crond` on Amazon Linux 2023; `cron` on Ubuntu):
+```bash
+# Amazon Linux 2023 (install cronie first if needed: sudo dnf install -y cronie && sudo systemctl enable --now crond)
+sudo systemctl status crond --no-pager | head -n 3
+# Ubuntu:
+# sudo systemctl status cron --no-pager | head -n 3
+```
+2. Schedule `disk_monitor.sh` to log every minute for testing (back up existing crontab first):
+```bash
+(crontab -l 2>/dev/null || true; echo "* * * * * $HOME/scripts/disk_monitor.sh >> $HOME/scripts/disk.log 2>&1") | crontab -
+crontab -l
+```
+3. Wait ~65 seconds, then inspect the log:
+```bash
+cat ~/scripts/disk.log
+```
+Expected output:
+```text
+OK: / is at 18%
+OK: /tmp is at 18%
+OK: /var is at 18%
+```
+4. **Cleanup (remove test cron job and practice files):**
+```bash
+crontab -l | grep -v 'disk_monitor.sh' | crontab -
+rm -rf ~/scripts
+```
+- **What this teaches:** Cron scheduling syntax (`* * * * *`), redirecting `stdout` and `stderr` (`>> file 2>&1`), and safely removing test cron entries.
 
-check_disk "/"
-check_services
-exit "$EXIT_CODE"
+---
+
+## 6. Real-World DevOps Usage
+- **AWS EC2 User Data:** Bootstraps new instances on launch—installing Nginx, Docker, or CloudWatch agents automatically via a startup Bash script.
+- **Jenkins / GitHub Actions CI/CD:** Build, test, and deployment stages execute shell scripts that fail fast on non-zero exit codes (`set -e`).
+- **Docker Entrypoint Scripts:** Containers use `entrypoint.sh` scripts to check environment variables, wait for databases, and start the app with `exec`.
+- **Automated Maintenance via Cron:** Runs nightly database dumps (`mysqldump`/`pg_dump`), pushes backups to S3 (`aws s3 cp`), and prunes old logs or unused Docker images.
+
+---
+
+## 7. Troubleshooting
+
+| Error / Problem | Cause | Fix |
+|---|---|---|
+| `Permission denied` when running `./script.sh` | Missing execute (`x`) permission bit on the file | Run `chmod +x script.sh` |
+| `bad interpreter: /bin/bash^M: no such file` | File created on Windows with CRLF (`\r\n`) line endings | Strip CR characters: `sed -i 's/\r$//' script.sh` (or use `dos2unix`) |
+| `syntax error: unexpected end of file` or `[: missing ]` | Missing spaces inside `[ ... ]`, unclosed quote, or missing `fi`/`done` | Run `bash -n script.sh`; always put spaces inside `[ "$a" = "$b" ]` |
+| Script works manually, fails in `cron` | `cron` runs with a minimal `PATH` and different working directory | Use full paths (`/usr/bin/aws`, `$HOME/scripts/...`) or set `PATH` at top of crontab |
+| `[[ : not found` or `pipefail: Illegal option` | Script executed with `sh script.sh` on Ubuntu (`dash` shell) | Use `#!/usr/bin/env bash` and execute with `./script.sh` or `bash script.sh` |
+
+---
+
+## 8. Interview Questions
+
+**Beginner:**
+1. Q: What is the purpose of the shebang (`#!/usr/bin/env bash`) at the top of a script?
+   A: It tells the Linux kernel which interpreter to invoke to execute the file; using `env bash` finds `bash` in `PATH` portably across Linux distributions.
+
+2. Q: How do you check whether the previous command in a script succeeded or failed?
+   A: Check `$?`. An exit code of `0` means success; any non-zero value (`1`–`255`) indicates an error.
+
+3. Q: What is the difference between `sh script.sh` and `./script.sh`?
+   A: `sh script.sh` forces `/bin/sh` (which is `dash` on Ubuntu) to run the file and ignores the shebang; `./script.sh` requires execute permission and runs using the interpreter specified in the shebang.
+
+**Intermediate:**
+4. Q: Your backup script works when you run it over SSH, but fails when scheduled in `cron`. What are the first things you check?
+   A: Check `PATH` and relative paths (`cron` uses a minimal environment like `/usr/bin:/bin` and starts in `$HOME`), verify script execute permissions, and check `/var/log/cron` (AL2023) or `/var/log/syslog` (Ubuntu) plus redirected script logs (`>> log 2>&1`).
+
+5. Q: Why do DevOps engineers put `set -euo pipefail` at the top of production Bash scripts?
+   A: `-e` stops the script immediately if any command fails, `-u` fails on undefined variables (preventing empty-variable accidents like `rm -rf /$DIR/`), and `-o pipefail` ensures a failure in any stage of a pipeline (`cmd1 | cmd2`) returns a non-zero exit code.
+
+---
+
+## 9. Quick Revision
+
+| Concept | Key Point |
+|---|---|
+| Shebang | `#!/usr/bin/env bash` on line 1 selects the Bash interpreter |
+| Strict Mode | `set -euo pipefail` fails fast on errors, unset vars, and broken pipes |
+| Variables | `NAME="val"` (no spaces around `=`); reference safely with `"$NAME"` |
+| Conditionals & Loops | `if [ ... ]; then ... fi` and `for item in ...; do ... done` |
+| Functions & Exit Codes | Functions return `0-255`; `$?` reads the last exit code |
+| Cron Format | `min hour day month weekday command` (`* * * * *`) |
+
+**Must-remember commands:**
+```bash
+chmod +x script.sh        # Grant execute permission to script
+bash -nx script.sh        # Check syntax (-n) or trace execution (-x)
+echo $?                   # Print exit code of the last command (0 = OK)
+crontab -e                # Edit current user's scheduled cron jobs
 ```
 
-> **Note:** When scheduling this script in `cron`, Ubuntu/Debian runs the `cron` service (`systemctl status cron`), whereas RHEL/Rocky Linux runs `crond` (`systemctl status crond`). Always pass full paths or set `PATH` at the top of your crontab.
-
 ---
-
-## Troubleshooting
-
-| Symptom / Error | Root Cause | How to Investigate & Fix Safely |
-| :--- | :--- | :--- |
-| `bash: ./script.sh: Permission denied` | File lacks execute (`x`) permission, or the filesystem is mounted with `noexec` (common on `/tmp` in hardened servers). | Check permissions with `ls -l script.sh`. Fix with `chmod 750 script.sh`. If `/tmp` is `noexec`, move the script to `/usr/local/bin/` or `~/bin/`. |
-| `/usr/bin/env: ‘bash\r’: No such file or directory` | Script was edited on Windows and saved with CRLF (`\r\n`) line endings instead of Unix LF (`\n`). | Inspect with `file script.sh` (look for `CRLF line terminators`). Fix with `sed -i 's/\r$//' script.sh` or `dos2unix script.sh`. |
-| `script.sh: 5: [[: not found` | Script uses `#!/bin/sh` on Ubuntu/Debian (which invokes `dash`) alongside Bash syntax like `[[ ... ]]`. | Change line 1 to `#!/usr/bin/env bash` or rewrite conditionals using POSIX `[ ... ]`. |
-| Script works in SSH, fails in `cron` | `cron` runs with a minimal environment (`PATH=/usr/bin:/bin`). Tools in `/usr/local/bin` (like `aws` or custom binaries) aren't found. | Run `command -v aws` to find the full path, then set `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` inside the script or crontab. |
-| `[: =: unary operator expected` | Unquoted variable in `[ $VAR = "prod" ]` expanded to nothing when `VAR` was empty. | Always double-quote variables (`"$VAR"`) and prefer `[[ "$VAR" == "prod" ]]` in Bash scripts. |
-| Pipeline exits `0` even though the first command failed | By default, a pipe (`cmd1 | cmd2`) returns only the exit code of the *last* command (`cmd2`). | Enable `set -o pipefail` at the top of the script so any failure in the pipeline returns a non-zero exit code. |
-
----
-
-## Best Practices
-
-### Industry Standards & Reliability
-* **Always enable `set -euo pipefail`:** Catch failed commands, typos in variable names, and broken pipes immediately instead of letting a broken deployment continue.
-* **Make scripts idempotent:** Running a setup script twice should leave the server in the same healthy state without errors (e.g., use `mkdir -p` instead of `mkdir`, check if a line exists before appending with `>>`).
-* **Use `mktemp` for temporary files:** Never write to predictable filenames like `/tmp/output.txt` (which causes race conditions and symlink attacks). Use `TMP_FILE=$(mktemp)` and clean it up with a trap: `trap 'rm -f "$TMP_FILE"' EXIT`.
-* **Lint with `shellcheck`:** Run `shellcheck` locally and inside CI/CD pipelines before merging any shell script changes.
-
-### Security Considerations
-* **Never hardcode secrets:** Do not put AWS access keys, database passwords, or API tokens directly inside `.sh` files. Use **IAM Instance Profiles/Roles** on AWS EC2, AWS Systems Manager Parameter Store, Secrets Manager, or environment variables loaded from a `chmod 600` file.
-* **Never use `chmod 777`:** Giving everyone write access lets any local user modify a script that might later run as `root` or `sudo`. Use `750` for shared group scripts or `700` for private admin scripts.
-* **Guard destructive commands:** Never write `rm -rf "$DIR"/*` without verifying `$DIR` is set and non-empty. Use parameter expansion safety: `rm -rf "${DIR:?}/"*` (aborts immediately if `DIR` is empty or unset).
-
-### Common Beginner Mistakes to Avoid
-* Adding spaces around `=` in assignments (`VAR = "value"` fails because Bash tries to run a command named `VAR`).
-* Leaving out spaces inside `[ "$a" = "$b" ]` or `[[ "$a" == "$b" ]]`.
-* Parsing `ls` output inside scripts (`for f in $(ls)` breaks on filenames with spaces). Use shell globs directly: `for f in /var/log/*.log; do ... done`.
-* Using `cd /some/dir` without checking if it succeeded—if `/some/dir` doesn't exist, subsequent commands run in the wrong directory (`cd /some/dir || exit 1`).
-
----
-
-## Interview Preparation
-
-### 1. What is the difference between `#!/bin/bash` and `#!/usr/bin/env bash`, and why does `#!/bin/sh` cause issues across Linux distros?
-**Answer:** `#!/bin/bash` hardcodes the exact path to the Bash binary, whereas `#!/usr/bin/env bash` looks up `bash` dynamically in the user's `PATH`, making scripts more portable across different Unix/Linux systems. `#!/bin/sh` invokes the system's POSIX shell: on RHEL/Rocky Linux, `/bin/sh` points to `bash`, but on Ubuntu/Debian it points to `dash`. If a script has `#!/bin/sh` and uses Bash features like `[[ ... ]]` or arrays, it will work on RHEL/Rocky and break on Ubuntu/Debian.
-
-### 2. What does `set -euo pipefail` do, and are there any edge cases to watch out for?
-**Answer:** `-e` exits on any non-zero command return; `-u` fails if an undefined variable is referenced; `-o pipefail` ensures a pipeline returns the exit code of the first failing command rather than the last. One common edge case is `grep`: if `grep` finds zero matches, it returns exit code `1`, which will abort a `set -e` script unless handled intentionally (for example, `grep "pattern" file.log || true`).
-
-### 3. Why should you use `"$@"` instead of `$*` or unquoted `$@` when forwarding script arguments?
-**Answer:** `"$@"` expands each positional argument as a separate quoted string, preserving spaces inside arguments (e.g., `"my file.txt"` stays one argument). Unquoted `$@` or `$*` splits arguments on spaces, while `"$*"` merges all arguments into a single string joined by the first character of `IFS`.
-
-### 4. Scenario: Your backup script works perfectly when you run it manually over SSH, but fails every night when triggered by `cron`. How do you troubleshoot it?
-**Answer:**
-1. **Check cron logs:** Inspect `/var/log/syslog` (Ubuntu/Debian) or `/var/log/cron` (RHEL/Rocky) to confirm the job actually triggered and check for error messages.
-2. **Capture script output:** Redirect both stdout and stderr in the crontab entry (`0 2 * * * /usr/local/bin/backup.sh >> /var/log/backup.log 2>&1`) to see the exact failure.
-3. **Check `PATH` and environment variables:** `cron` runs with a minimal `PATH` (`/usr/bin:/bin`) and does not load `.bashrc` or `.bash_profile`. Tools like `aws`, `docker`, or custom scripts often fail with `command not found` unless full paths or an explicit `PATH=` are defined inside the script.
-4. **Check relative paths:** `cron` starts in the user's home directory, so any relative path like `./config.env` will fail if you didn't `cd` to the script directory or use absolute paths.
-
-### 5. Scenario: A junior engineer's cleanup script ran `rm -rf $BUILD_DIR/*` in CI/CD, and `$BUILD_DIR` happened to be unset—deleting critical root files. How did this happen and how do you prevent it?
-**Answer:** Because `$BUILD_DIR` was unset and unquoted, Bash expanded `$BUILD_DIR/*` to `/*`, turning the command into `rm -rf /*`. To prevent this:
-1. Always set `set -u` (`nounset`) at the top of scripts so unset variables cause an immediate abort.
-2. Quote the path and enforce a non-empty check: `rm -rf "${BUILD_DIR:?BUILD_DIR must be set}/"*`.
-3. Validate the target directory exists (`[[ -d "$BUILD_DIR" ]]`) and never test destructive scripts as `root` without dry-run checks first.
-
----
-
-## Quick Revision
-
-### Key Takeaways
-* A shell script is a plain-text file of commands run sequentially by an interpreter defined on line 1 (`#!/usr/bin/env bash`).
-* Start production scripts with `set -euo pipefail` so failures stop immediately rather than cascading silently.
-* Always double-quote variables (`"$VAR"`, `"$@"`) and avoid spaces around `=` during assignment.
-* Use `[[ ... ]]` for Bash tests, `$(...)` for command substitution, and `local` inside functions.
-* Expect distribution differences between **Ubuntu/Debian** (`apt`, `cron`, `/bin/sh -> dash`, `/var/log/syslog`) and **RHEL/Rocky Linux** (`dnf`, `crond`, `/bin/sh -> bash`, `/var/log/messages`).
-
-### Commands & Syntax Cheat Sheet
-
-| Item | Purpose | Example |
-| :--- | :--- | :--- |
-| `#!/usr/bin/env bash` | Portable Bash shebang | First line of every Bash script |
-| `set -euo pipefail` | Strict error & unset-var handling | Top of script (right after shebang) |
-| `chmod 750 script.sh` | Make script executable safely | Owner `rwx`, group `r-x`, others none |
-| `bash -n script.sh` | Syntax check without running | Pre-flight validation |
-| `bash -x script.sh` | Print expanded commands while running | Step-by-step debugging |
-| `shellcheck script.sh` | Static linter for bugs & quoting | Run locally and in CI/CD |
-| `$(command)` | Capture command output | `TODAY=$(date +%F)` |
-| `cmd > out.log 2>&1` | Redirect stdout and stderr to file | Cron job logging |
-| `cmd1 \| tee -a out.log` | Show output on screen and append to log | Interactive automation scripts |
-| `"${VAR:?msg}"` | Abort if `VAR` is empty or unset | Guarding `rm -rf` or critical paths |
-
-### What to Remember for Actual DevOps Work
-* **Cloud & CI/CD Ready:** Your scripts will run unattended in AWS EC2 User Data, systemd timers, cron jobs, and GitHub Actions/Jenkins runners—never write scripts that wait for interactive keyboard prompts (`read`) unless specifically intended for CLI tools.
-* **Logs Are Your Lifeline:** Always log timestamps and redirect `stdout`/`stderr` clearly so you can diagnose why a 3:00 AM automation job failed.
-* **Know When to Switch Languages:** Bash is unbeatable for glueing Linux commands, file checks, and service orchestration together. When a script grows beyond ~150 lines or needs complex JSON parsing, API retries, and data structures, switch to Python or Go.
+*Topic 12 of 20 | Linux Fundamentals for DevOps*
